@@ -65,7 +65,7 @@ async function komainu(base, report, fetcher = fetch) {
   };
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const { id } = await (await call('join', { method: 'POST' })).json();
+      const { id } = await (await call('join' + (typeof location === 'undefined' ? '' : location.search), { method: 'POST' })).json();
       report({ id, step: 0, text: 'ほかの訪問者を待っています。集まらなければ一人で進めます。' });
       for (;;) {
         const t = await (await call('poll?id=' + id)).json();

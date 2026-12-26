@@ -51,3 +51,17 @@ http://127.0.0.1:9090 に検証回数・時間・委任数を出力(estimated_sa
 - TLS終端を前段に置くと全員が同一IPに見える(X-Forwarded-For は偽装対策のため信用しない)。要対応。
 - 状態はメモリ内(単一インスタンス)。検索エンジン用の許可リストは未実装(robots.txt と /.well-known/ のみ素通し)。
 - この防御はBotのコストを上げるもので、完全には遮断できない。
+
+## 追加機能
+- `-trusted 127.0.0.1/32`: 前段の Nginx/Caddy を信頼し、X-Forwarded-For / Proto を採用(前段側で Proto を必ず上書きすること)。
+- `-key-file`: 署名鍵と失効リストを保存。失効は `curl -X POST -H 'X-Komainu-Admin: 1' '127.0.0.1:9090/revoke?id=ID'`(ID はCookieの3番目の値)。
+- `-rate -max-queue -max-mem`: 流量と上限。
+- `-policy rules.json`: 上から順に評価。クローラー許可は UA だけでなく、公式公開のIP範囲を cidr に併記すること。
+
+      [{"action":"DIRECT","path":"/admin"},
+       {"action":"DENY","ua":"(?i)badbot"},
+       {"action":"ALLOW","ua":"Googlebot","cidr":["ここに公式の範囲/CIDR"]}]
+
+- 管理ポート: /healthz /readyz /metrics(Prometheus形式)。
+- 違反履歴のあるIPは単独検証、リーダー不正の後10分間は監査率100%。
+- 「前段プロキシ未対応」「起動ごとの鍵」という上の記述は解消済み。

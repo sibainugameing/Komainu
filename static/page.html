@@ -79,7 +79,7 @@ function fail(text) {
   $('t').hidden = $('steps').hidden = true;
 }
 
-const w = new Worker('/_komainu/client.js');
+const w = new Worker('/_komainu/client.js?path=' + encodeURIComponent(location.pathname));
 w.onmessage = ({ data }) => {
   if (data.id) id = data.id;
   if (data.failed) return fail(data.text);

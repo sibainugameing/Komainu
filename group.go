@@ -2,6 +2,7 @@ package main
 
 import (
 	"math/rand/v2"
+	"net"
 	"time"
 )
 
@@ -23,6 +24,7 @@ type Session struct {
 	group         *Group // nil なら Komainu が直接検証
 	seen, expires time.Time
 	judging       bool
+	strict        bool
 }
 
 type Entry struct {
@@ -71,7 +73,7 @@ func (k *Komainu) match(now time.Time) {
 			s := k.queue[i+1]
 			ok := true
 			for _, o := range pick {
-				if k.cfg.DistinctIP && o.ip == s.ip {
+				if k.cfg.DistinctIP && subnet(o.ip) == subnet(s.ip) {
 					ok = false
 				}
 			}
@@ -163,6 +165,8 @@ func (k *Komainu) judgeDirect(s *Session) {
 }
 
 func (k *Komainu) finish(s *Session, ok bool) {
+	s.judging = false // 解除しないと期限切れでも削除されない
+	s.expires = time.Now().Add(time.Minute)
 	s.result, s.group = nil, nil
 	s.state = Failed
 	if ok {
@@ -220,6 +224,11 @@ func (k *Komainu) tick(now time.Time) {
 			delete(k.sessions, id)
 		}
 	}
+	for id, exp := range k.revoked {
+		if now.Unix() > exp {
+			delete(k.revoked, id)
+		}
+	}
 	for ip, st := range k.strikes {
 		if now.After(st.until) {
 			delete(k.strikes, ip)
@@ -240,6 +249,17 @@ func (k *Komainu) audit(g *Group, verdict []bool) {
 		k.dissolve(g, time.Now())
 		return
 	}
+	k.mu.Lock()
+	rate := k.cfg.Audit
+	if time.Now().Before(k.alert) {
+		rate = 1
+	}
+	for _, e := range g.entries {
+		if e.s != nil && (k.strikes[e.s.ip].n > 0 || k.strikes[l.ip].n > 0) {
+			rate = 1
+		}
+	}
+	k.mu.Unlock()
 	lie := false
 	var real, approved []int
 	for i, e := range g.entries {
@@ -268,7 +288,7 @@ func (k *Komainu) audit(g *Group, verdict []bool) {
 		forced = approved[rand.IntN(len(approved))]
 	}
 	for _, i := range real {
-		if !verdict[i] || i == forced || rand.Float64() < k.cfg.Audit {
+		if !verdict[i] || i == forced || rand.Float64() < rate {
 			check(i)
 		}
 	}
@@ -293,10 +313,23 @@ func (k *Komainu) audit(g *Group, verdict []bool) {
 	}
 	if lie {
 		k.m.LeaderFaults++
+		k.alert = time.Now().Add(10 * time.Minute)
 		k.strike(l.ip)
 	}
 	k.finish(l, !lie)
 	l.judging = false
 	g.done = true
 	delete(k.groups, g)
+}
+
+// subnet は IPv4 /24、IPv6 /64 にまとめる。
+func subnet(ip string) string {
+	p := net.ParseIP(ip)
+	if p == nil {
+		return ip
+	}
+	if p.To4() != nil {
+		return p.Mask(net.CIDRMask(24, 32)).String()
+	}
+	return p.Mask(net.CIDRMask(64, 128)).String()
 }

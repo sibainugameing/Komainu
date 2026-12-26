@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,12 +39,16 @@ type Config struct {
 	NoGroup               bool
 	MaxPerIP, MaxSessions int
 	Secret                []byte
+	MaxQueue, Rate        int
+	Trusted               []*net.IPNet
+	Rules                 []Rule
+	KeyFile               string
 }
 
 func defaultConfig() Config {
 	return Config{N: 128, Sizes: map[int]int{2: 128, 3: 128, 4: 128, 5: 128},
 		Wait: 3 * time.Second, Task: 30 * time.Second, Idle: 5 * time.Second, TTL: 5 * time.Minute,
-		TokenTTL: time.Hour, Audit: 0.25, DistinctIP: true, MaxPerIP: 20, MaxSessions: 5000, Secret: randBytes(32)}
+		TokenTTL: time.Hour, Audit: 0.25, DistinctIP: true, MaxPerIP: 20, MaxSessions: 5000, Secret: randBytes(32), MaxQueue: 1000, Rate: 50}
 }
 
 type Metrics struct {
@@ -65,15 +70,23 @@ type Komainu struct {
 	strikes  map[string]strikeInfo
 	m        Metrics
 	next     http.Handler
+	sem      chan struct{}
+	hits     map[string]int
+	window   int64
+	revoked  map[string]int64
+	alert    time.Time
 }
 
 func New(cfg Config, next http.Handler) *Komainu {
 	return &Komainu{cfg: cfg, next: next, sessions: map[string]*Session{},
-		groups: map[*Group]bool{}, strikes: map[string]strikeInfo{}}
+		groups: map[*Group]bool{}, strikes: map[string]strikeInfo{},
+		sem: make(chan struct{}, runtime.NumCPU()), hits: map[string]int{}, revoked: map[string]int64{}}
 }
 
 // verify はロックを持たずに呼ぶ。
 func (k *Komainu) verify(x, y Seed, n int, c []byte) bool {
+	k.sem <- struct{}{}
+	defer func() { <-k.sem }()
 	t := time.Now()
 	ok := freivalds(x, y, n, c)
 	d := time.Since(t)
@@ -95,17 +108,6 @@ func (k *Komainu) sign(exp, ip, ua string) string {
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
-func (k *Komainu) authorized(r *http.Request) bool {
-	c, err := r.Cookie(cookie)
-	if err != nil {
-		return false
-	}
-	exp, mac, ok := strings.Cut(c.Value, ".")
-	t, err := strconv.ParseInt(exp, 10, 64)
-	return ok && err == nil && time.Now().Unix() < t &&
-		hmac.Equal([]byte(mac), []byte(k.sign(exp, clientIP(r), r.UserAgent())))
-}
-
 func clientIP(r *http.Request) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -122,16 +124,26 @@ func reply(w http.ResponseWriter, v any) {
 type obj = map[string]any
 
 func (k *Komainu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	k.realIP(r)
 	path, api := strings.CutPrefix(r.URL.Path, "/_komainu/")
 	if !api {
-		if r.URL.Path == "/robots.txt" || strings.HasPrefix(r.URL.Path, "/.well-known/") || k.authorized(r) {
+		action := k.policy(r, r.URL.Path)
+		t := k.token(r)
+		switch {
+		case action == "DENY":
+			http.Error(w, "forbidden", 403)
+		case action == "ALLOW" || (t != nil && (action != "DIRECT" || t[1] == "d")):
 			k.next.ServeHTTP(w, r)
-			return
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusForbidden)
+			w.Write(pageHTML)
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusForbidden)
-		w.Write(pageHTML)
+		return
+	}
+	if k.limited(clientIP(r)) {
+		http.Error(w, "rate limited", 429)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -149,6 +161,12 @@ func (k *Komainu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		k.entry(w, r)
 	case "verdict":
 		k.verdict(w, r)
+	case "logout":
+		if t := k.token(r); t != nil && r.Method == http.MethodPost && r.Header.Get("Sec-Fetch-Site") != "cross-site" {
+			if err := k.revoke(t[2]); err != nil {
+				log.Print(err)
+			}
+		}
 	case "leave":
 		k.leave(w, r)
 	default:
@@ -162,6 +180,11 @@ func (k *Komainu) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip, now := clientIP(r), time.Now()
+	action := k.policy(r, r.URL.Query().Get("path"))
+	if action == "DENY" {
+		http.Error(w, "forbidden", 403)
+		return
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	same := 0
@@ -170,14 +193,18 @@ func (k *Komainu) join(w http.ResponseWriter, r *http.Request) {
 			same++
 		}
 	}
-	if same >= k.cfg.MaxPerIP || len(k.sessions) >= k.cfg.MaxSessions || k.strikes[ip].n >= 5 {
+	if same >= k.cfg.MaxPerIP || len(k.sessions) >= k.cfg.MaxSessions || k.strikes[ip].n >= 5 || len(k.queue) >= k.cfg.MaxQueue {
 		http.Error(w, "busy", http.StatusTooManyRequests)
 		return
 	}
 	s := &Session{id: hex.EncodeToString(randBytes(16)), ip: ip, seen: now, expires: now.Add(k.cfg.TTL)}
 	k.sessions[s.id] = s
-	k.queue = append(k.queue, s)
-	k.match(now)
+	if s.strict = action == "DIRECT" || k.strikes[ip].n > 0; s.strict {
+		k.direct(s, now)
+	} else {
+		k.queue = append(k.queue, s)
+		k.match(now)
+	}
 	reply(w, obj{"id": s.id})
 }
 
@@ -203,11 +230,7 @@ func (k *Komainu) poll(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case s.state == Passed:
 		delete(k.sessions, s.id) // トークンは1回だけ発行
-		exp := strconv.FormatInt(time.Now().Add(k.cfg.TokenTTL).Unix(), 10)
-		http.SetCookie(w, &http.Cookie{Name: cookie, Value: exp + "." + k.sign(exp, s.ip, r.UserAgent()),
-			Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil,
-			MaxAge: int(k.cfg.TokenTTL.Seconds())})
-		k.m.Tokens++
+		k.issue(w, r, s)
 		reply(w, obj{"state": "ok"})
 	case s.state == Failed:
 		delete(k.sessions, s.id)
@@ -345,7 +368,12 @@ func main() {
 	listen := flag.String("listen", ":8080", "公開アドレス")
 	admin := flag.String("metrics", "127.0.0.1:9090", "メトリクス(内部向け)")
 	target := flag.String("target", "http://127.0.0.1:3000", "保護対象")
-	secret := flag.String("secret", "", "トークン署名鍵(空なら起動ごとに生成)")
+	flag.StringVar(&c.KeyFile, "key-file", "komainu.key", "署名鍵ファイル(無ければ作成)")
+	trusted := flag.String("trusted", "", "信頼する前段プロキシのCIDR(カンマ区切り)")
+	policy := flag.String("policy", "", "ルールのJSONファイル")
+	flag.IntVar(&c.Rate, "rate", c.Rate, "IPごとの毎秒API回数")
+	flag.IntVar(&c.MaxQueue, "max-queue", c.MaxQueue, "待機列の上限")
+	maxMem := flag.Int("max-mem", 256, "計算結果に使うメモリ上限の目安(MB)")
 	group := flag.Bool("group", true, "false で全員を直接検証(比較用)")
 	n := flag.Int("n", c.N, "直接検証時の行列サイズ")
 	n3 := flag.Int("n3", 128, "3人時のサイズ")
@@ -357,15 +385,21 @@ func main() {
 	flag.BoolVar(&c.PairGroup, "pair", false, "2人でもグループ化する")
 	flag.BoolVar(&c.DistinctIP, "distinct-ip", true, "同一IPを同じグループにしない")
 	flag.Parse()
-	for _, v := range []int{*n, *n3, *n4, *n5} {
-		if v < 8 || v > 512 {
-			log.Fatal("行列サイズは 8〜512")
+	c.N, c.Sizes = *n, map[int]int{2: *n3, 3: *n3, 4: *n4, 5: *n5}
+	biggest := max(*n, *n3, *n4, *n5, 8)
+	c.MaxSessions = min(c.MaxSessions, (*maxMem<<20)/(4*biggest*biggest))
+	if err := c.validate(); err != nil {
+		log.Fatal(err)
+	}
+	var err error
+	if c.Trusted, err = parseNets(strings.Split(*trusted, ",")); err != nil {
+		log.Fatal(err)
+	}
+	if *policy != "" {
+		if c.Rules, err = loadRules(*policy); err != nil {
+			log.Fatal(err)
 		}
 	}
-	if *secret != "" {
-		c.Secret = []byte(*secret)
-	}
-	c.N, c.Sizes = *n, map[int]int{2: *n3, 3: *n3, 4: *n4, 5: *n5}
 	u, err := url.Parse(*target)
 	if err != nil || u.Host == "" {
 		log.Fatal("-target が不正です")
@@ -373,6 +407,10 @@ func main() {
 	proxy := &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
 		p.SetURL(u)
 		p.SetXForwarded()
+		if p.In.Header.Get("X-Komainu-Https") == "1" {
+			p.Out.Header.Set("X-Forwarded-Proto", "https")
+		}
+		p.Out.Header.Del("X-Komainu-Https")
 		p.Out.Host = p.In.Host
 		cs := p.Out.Cookies() // 認証Cookieは後段に渡さない
 		p.Out.Header.Del("Cookie")
@@ -383,6 +421,9 @@ func main() {
 		}
 	}}
 	k := New(c, proxy)
+	if err := k.loadKey(); err != nil {
+		log.Fatal(err)
+	}
 	if !*group {
 		k.cfg.NoGroup, k.cfg.Wait = true, 0
 	}
@@ -391,8 +432,20 @@ func main() {
 			k.tick(t)
 		}
 	}()
-	go func() { log.Fatal(http.ListenAndServe(*admin, http.HandlerFunc(k.Stats))) }()
+	go func() { log.Fatal(http.ListenAndServe(*admin, k.Admin(hostPort(u)))) }()
 	log.Printf("Komainu %s -> %s (metrics %s)", *listen, u, *admin)
-	srv := &http.Server{Addr: *listen, Handler: k, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	srv := &http.Server{Addr: *listen, Handler: k, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
 	log.Fatal(srv.ListenAndServe())
+}
+
+// hostPort は readyz の接続先。ポート省略時はスキームの既定値を使う。
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
 }
