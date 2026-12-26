@@ -65,3 +65,13 @@ http://127.0.0.1:9090 に検証回数・時間・委任数を出力(estimated_sa
 - 管理ポート: /healthz /readyz /metrics(Prometheus形式)。
 - 違反履歴のあるIPは単独検証、リーダー不正の後10分間は監査率100%。
 - 「前段プロキシ未対応」「起動ごとの鍵」という上の記述は解消済み。
+
+## 公開前の設定
+- Nginx: `deploy/nginx.conf`。
+- 管理ポート: 既定は 127.0.0.1 のみ。外部公開には環境変数 KOMAINU_ADMIN_TOKEN(16文字以上)が必須で、`Authorization: Bearer` を付ける(/healthz は除く)。通信は暗号化されないため、外部からはSSHトンネル等を使う。
+- ALLOW: UA・ヘッダー条件には cidr が必須。クローラーは各社の公式ドキュメントで公開されるIP範囲を定期的に取り込む。
+- 書き換えるのはレスポンスヘッダーのみ。本文内の内部URLは後段アプリ側で公開URLを設定する。
+
+## 追加テスト
+- `./e2e_nginx.sh`: Nginx(TLS)経由のリダイレクト、Cookie、管理ポート非公開。
+- 負荷: `-distinct-ip=false -max-per-ip 500 -rate 100000` で起動し `node e2e.js http://127.0.0.1:8080 100`(試験用の設定。本番では使わない)。

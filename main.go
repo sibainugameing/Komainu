@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -371,6 +372,7 @@ func main() {
 	flag.StringVar(&c.KeyFile, "key-file", "komainu.key", "署名鍵ファイル(無ければ作成)")
 	trusted := flag.String("trusted", "", "信頼する前段プロキシのCIDR(カンマ区切り)")
 	policy := flag.String("policy", "", "ルールのJSONファイル")
+	flag.IntVar(&c.MaxPerIP, "max-per-ip", c.MaxPerIP, "IPごとの同時認証数")
 	flag.IntVar(&c.Rate, "rate", c.Rate, "IPごとの毎秒API回数")
 	flag.IntVar(&c.MaxQueue, "max-queue", c.MaxQueue, "待機列の上限")
 	maxMem := flag.Int("max-mem", 256, "計算結果に使うメモリ上限の目安(MB)")
@@ -420,10 +422,25 @@ func main() {
 			}
 		}
 	}}
+	proxy.ModifyResponse, proxy.ErrorHandler = rewriteResponse(u), proxyError
+	token := os.Getenv("KOMAINU_ADMIN_TOKEN")
+	if err := checkAdmin(*admin, token); err != nil {
+		log.Fatal(err)
+	}
 	k := New(c, proxy)
 	if err := k.loadKey(); err != nil {
 		log.Fatal(err)
 	}
+	if err := k.compact(); err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		for range time.Tick(time.Hour) {
+			if err := k.compact(); err != nil {
+				log.Print(err)
+			}
+		}
+	}()
 	if !*group {
 		k.cfg.NoGroup, k.cfg.Wait = true, 0
 	}
@@ -432,7 +449,7 @@ func main() {
 			k.tick(t)
 		}
 	}()
-	go func() { log.Fatal(http.ListenAndServe(*admin, k.Admin(hostPort(u)))) }()
+	go func() { log.Fatal(http.ListenAndServe(*admin, requireToken(token, k.Admin(hostPort(u))))) }()
 	log.Printf("Komainu %s -> %s (metrics %s)", *listen, u, *admin)
 	srv := &http.Server{Addr: *listen, Handler: k, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
 	log.Fatal(srv.ListenAndServe())

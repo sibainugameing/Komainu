@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
@@ -60,6 +61,12 @@ func compileRules(rules []Rule) (err error) {
 		default:
 			return fmt.Errorf("rule %d: 不明な action %q", i, r.Action)
 		}
+		if r.Path != "" && (!strings.HasPrefix(r.Path, "/") || path.Clean(r.Path) != strings.TrimSuffix(r.Path, "/") && r.Path != "/") {
+			return fmt.Errorf("rule %d: path は / で始まる正規化済みの値にする", i)
+		}
+		if r.Action == "ALLOW" && len(r.CIDR) == 0 && (r.UA != "" || len(r.Headers) > 0 || r.Path == "" || r.Path == "/") {
+			return fmt.Errorf("rule %d: この ALLOW には cidr が必要(自己申告は信用しない)", i)
+		}
 		if r.ua, err = regexp.Compile(r.UA); err != nil {
 			return
 		}
@@ -76,6 +83,12 @@ func compileRules(rules []Rule) (err error) {
 	return
 }
 
+// under はパス区切り単位で一致を判定する(/admin は /administrator に一致しない)。
+func under(p, rule string) bool {
+	rule = strings.TrimSuffix(rule, "/")
+	return rule == "" || p == rule || strings.HasPrefix(p, rule+"/")
+}
+
 // policy は最初に一致したルールを返す。指定した条件はすべて満たす必要がある。
 func (k *Komainu) policy(r *http.Request, p string) string {
 	clean := path.Clean("/" + p)
@@ -84,7 +97,7 @@ func (k *Komainu) policy(r *http.Request, p string) string {
 	}
 next:
 	for _, x := range k.cfg.Rules {
-		if !strings.HasPrefix(clean, x.Path) || !x.ua.MatchString(r.UserAgent()) || (len(x.nets) > 0 && !contains(x.nets, clientIP(r))) {
+		if !under(clean, x.Path) || !x.ua.MatchString(r.UserAgent()) || (len(x.nets) > 0 && !contains(x.nets, clientIP(r))) {
 			continue
 		}
 		for name, re := range x.hdr {
@@ -217,7 +230,9 @@ func loadRules(file string) (rules []Rule, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(b, &rules); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields() // 綴り間違いで条件が消えるのを防ぐ
+	if err = dec.Decode(&rules); err != nil {
 		return nil, err
 	}
 	return rules, compileRules(rules)
