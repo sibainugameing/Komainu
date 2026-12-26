@@ -271,6 +271,11 @@ func (k *Komainu) Admin(backend string) http.Handler {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		m := k.m
+		if k.ai != nil {
+			k.ai.mu.Lock()
+			fmt.Fprintf(w, "komainu_ai_errors_total %d\nkomainu_ai_last_batch_ms %d\n", k.ai.Errors, k.ai.LastMS)
+			k.ai.mu.Unlock()
+		}
 		for _, x := range []struct {
 			n string
 			v float64

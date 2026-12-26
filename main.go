@@ -44,6 +44,8 @@ type Config struct {
 	Trusted               []*net.IPNet
 	Rules                 []Rule
 	KeyFile               string
+	Limits                []Limit
+	AI                    AIConfig
 }
 
 func defaultConfig() Config {
@@ -76,6 +78,9 @@ type Komainu struct {
 	window   int64
 	revoked  map[string]int64
 	alert    time.Time
+	ai       *AI
+	minute   int64
+	counts   map[string]int
 }
 
 func New(cfg Config, next http.Handler) *Komainu {
@@ -128,7 +133,15 @@ func (k *Komainu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	k.realIP(r)
 	path, api := strings.CutPrefix(r.URL.Path, "/_komainu/")
 	if !api {
-		action := k.policy(r, r.URL.Path)
+		if len(k.cfg.Limits) > 0 && k.overLimit(r) {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, "rate limited", 429)
+			return
+		}
+		if k.ai != nil {
+			k.ai.observe(r)
+		}
+		action := k.decide(r, r.URL.Path)
 		t := k.token(r)
 		switch {
 		case action == "DENY":
@@ -181,7 +194,7 @@ func (k *Komainu) join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip, now := clientIP(r), time.Now()
-	action := k.policy(r, r.URL.Query().Get("path"))
+	action := k.decide(r, r.URL.Query().Get("path"))
 	if action == "DENY" {
 		http.Error(w, "forbidden", 403)
 		return
@@ -386,6 +399,8 @@ func main() {
 	flag.Float64Var(&c.Audit, "audit", c.Audit, "承認された結果の監査率 0〜1")
 	flag.BoolVar(&c.PairGroup, "pair", false, "2人でもグループ化する")
 	flag.BoolVar(&c.DistinctIP, "distinct-ip", true, "同一IPを同じグループにしない")
+	configFile := flag.String("config", "", "設定ファイル(JSON)")
+	check := flag.Bool("check-config", false, "設定を検証して終了")
 	flag.Parse()
 	c.N, c.Sizes = *n, map[int]int{2: *n3, 3: *n3, 4: *n4, 5: *n5}
 	biggest := max(*n, *n3, *n4, *n5, 8)
@@ -401,6 +416,15 @@ func main() {
 		if c.Rules, err = loadRules(*policy); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *configFile != "" {
+		if err := c.loadFile(*configFile); err != nil {
+			log.Fatal("config: ", err)
+		}
+	}
+	if *check {
+		log.Print("設定は正常です")
+		return
 	}
 	u, err := url.Parse(*target)
 	if err != nil || u.Host == "" {
@@ -441,6 +465,14 @@ func main() {
 			}
 		}
 	}()
+	if c.AI.Enabled {
+		k.ai = newAI(c.AI)
+		go func() {
+			for range time.Tick(2 * time.Second) {
+				k.ai.flush()
+			}
+		}()
+	}
 	if !*group {
 		k.cfg.NoGroup, k.cfg.Wait = true, 0
 	}
@@ -449,7 +481,7 @@ func main() {
 			k.tick(t)
 		}
 	}()
-	go func() { log.Fatal(http.ListenAndServe(*admin, requireToken(token, k.Admin(hostPort(u))))) }()
+	go func() { log.Fatal(adminServer(*admin, requireToken(token, k.Admin(hostPort(u)))).ListenAndServe()) }()
 	log.Printf("Komainu %s -> %s (metrics %s)", *listen, u, *admin)
 	srv := &http.Server{Addr: *listen, Handler: k, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
 	log.Fatal(srv.ListenAndServe())

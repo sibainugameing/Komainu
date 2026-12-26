@@ -11,10 +11,14 @@ cat > $D/be.py <<'PY'
 from http.server import *
 class H(BaseHTTPRequestHandler):
     def do_GET(s):
-        s.send_response(302 if s.path=='/go' else 200)
-        if s.path=='/go':
-            s.send_header('Location','http://127.0.0.1:3000/next'); s.send_header('Set-Cookie','a=1; Domain=127.0.0.1; Path=/')
-        s.end_headers()
+        R={'/go':(302,'http://127.0.0.1:3000/next'),'/enc':(301,'http://localhost:3000/a%2Fb%20c?q=%2F'),
+           '/rel':(307,'/r%2Fs'),'/proto':(308,'//127.0.0.1:3000/p'),'/ext':(303,'https://other.example/a%2Fb')}
+        code,loc=R.get(s.path,(200,None))
+        s.send_response(code)
+        if loc:
+            s.send_header('Location',loc)
+            s.send_header('Set-Cookie','a=1; Domain=127.0.0.1; Path=/sub; HttpOnly')
+        s.send_header('Content-Length',str(len(s.path))); s.end_headers(); s.wfile.write(s.path.encode())
     def log_message(*a): pass
 ThreadingHTTPServer(('127.0.0.1',3000),H).serve_forever()
 PY
@@ -33,11 +37,19 @@ const base = 'https://localhost:8443', ua = { 'User-Agent': 'e2e' };
     set = r.headers.get('set-cookie') || set;
     return r;
   });
-  const r = await fetch(base + '/go', { redirect: 'manual', headers: { ...ua, Cookie: set.split(';')[0] } });
-  const got = [r.status, r.headers.get('location'), r.headers.get('set-cookie'), /; Secure/.test(set)];
-  console.log(JSON.stringify(got));
-  if (got[0] !== 302 || got[1] !== base + '/next' || /Domain/.test(got[2]) || !got[3]) process.exit(1);
-})();
+  if (!/; Secure/.test(set)) throw new Error('Secure がない');
+  const h = { ...ua, Cookie: set.split(';')[0] };
+  const want = { '/go': [302, base + '/next'], '/enc': [301, base + '/a%2Fb%20c?q=%2F'], '/rel': [307, '/r%2Fs'],
+    '/proto': [308, base + '/p'], '/ext': [303, 'https://other.example/a%2Fb'] };
+  for (const [path, [code, loc]] of Object.entries(want)) {
+    const r = await fetch(base + path, { redirect: 'manual', headers: h });
+    const got = [r.status, r.headers.get('location'), r.headers.get('set-cookie')];
+    console.log(path, JSON.stringify(got));
+    if (got[0] !== code || got[1] !== loc || got[2] !== 'a=1; Path=/sub; HttpOnly') process.exit(1);
+  }
+  const echo = await (await fetch(base + '/echo/a%2Fb', { headers: h })).text();
+  if (echo !== '/echo/a%2Fb') throw new Error('リクエストのエンコードが変化: ' + echo);
+})().catch(e => { console.error(e); process.exit(1); });
 JS
 for ip in $(hostname -I); do
   if curl -s -m 2 http://$ip:9090/metrics >/dev/null; then echo "NG: 管理ポートが $ip で公開"; exit 1; fi

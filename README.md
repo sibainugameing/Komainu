@@ -1,77 +1,97 @@
 # Komainu
-グループ計算・リーダー検証方式の Bot 防御リバースプロキシ(Go 1.22+、外部依存なし、AI不使用)。
+グループ計算・リーダー検証方式の Bot 防御リバースプロキシ(Go 1.22+、外部依存なし、AIは任意・既定で無効)。
 
 ## 起動
-    go build -o komainu .
+    go build -trimpath -o komainu .
     ./komainu -target http://127.0.0.1:3000 -listen :8080
-    # 1台で複数タブを使ってグループを試す場合のみ
-    ./komainu -target http://127.0.0.1:3000 -distinct-ip=false
-主なオプション: -secret -metrics -wait -task -audit -n -n3 -n4 -n5 -pair -group=false
+
+バイナリはGitに含めず、更新のたびに再ビルドする。
+
+| オプション | 内容(既定値) |
+|---|---|
+| -target / -listen / -metrics | 後段 / 公開(:8080) / 管理(127.0.0.1:9090) |
+| -key-file | 署名鍵。失効リストは同名 + .revoked (komainu.key) |
+| -trusted | 信頼する前段プロキシのCIDR、カンマ区切り(なし) |
+| -policy | ルールのJSON(なし) |
+| -wait / -task | グループ成立待ち(3s) / 計算期限(30s) |
+| -audit | 承認結果の監査率(0.25) |
+| -n -n3 -n4 -n5 | 行列サイズ(128) |
+| -pair / -group / -distinct-ip | 2人組(false) / グループ方式(true) / サブネット分散(true) |
+| -rate / -max-per-ip / -max-queue / -max-mem | 毎秒API回数(50) / 同時認証数(20) / 待機列(1000) / メモリ目安MB(256) |
+
+## 仕組み
+1. 待機列から3〜5人を選び、リーダーをランダムに決める。
+2. 各自が固有の行列積を計算し、リーダーが Freivalds 法で検証する。
+3. リーダーの分は Komainu が必ず検証する。偽の結果を1件混ぜ、否認は全件、承認は最低1件+監査率で再検証する。
+4. 違反履歴があるIPは単独検証。リーダー不正の後10分間は監査率100%。離脱・期限切れは直接検証に切り替える。
+
+## グループ編成の制限
+既定では **IPv4は /24、IPv6は /64** が同じ利用者を同じグループにしない(同一IPだけではない)。
+- 学校・社内・携帯回線(CGNAT)では無関係な利用者も同じ扱いになる。
+- 別のサブネットが集まらなければ、最大で -wait 待ってから直接検証になり、サーバー負荷の削減効果も下がる。
+- 多数のサブネットを持つ攻撃者の結託は防げない。
+- 1台でグループを試すときは -distinct-ip=false。
+
+## 前段プロキシとTLS
+Komainu 自体はHTTPで待ち受ける。TLSは Nginx などで終端する(`deploy/nginx.conf`)。
+`-trusted` に指定した接続元からのみ X-Forwarded-For / X-Forwarded-Proto を採用する。前段は両方を必ず設定すること。
+指定しないと全員が前段のIPに見え、グループが成立せず、制限も全員で共有される。
+
+レスポンスの Location / Content-Location の内部アドレスと、後段(またはその親ドメイン)向けの Cookie Domain を書き換える。
+本文内のURLは書き換えないので、後段アプリ側で公開URLを設定する。
+
+## ポリシー
+上から順に評価する。action は ALLOW / GROUP / DIRECT / DENY。path はパス区切り単位で一致する。
+
+    [{"action":"DIRECT","path":"/admin"},
+     {"action":"DENY","ua":"(?i)badbot"},
+     {"action":"ALLOW","ua":"Googlebot","cidr":["192.0.2.0/24"]}]
+
+上の 192.0.2.0/24 は例示用。UA・ヘッダー条件の ALLOW には cidr が必須で、クローラーは公式に公開されたIP範囲を指定する。
+
+## 管理ポート
+/healthz /readyz /metrics(Prometheus形式)。/ はJSON統計。
+外部公開には KOMAINU_ADMIN_TOKEN(16文字以上)が必須。通信は暗号化されないためSSHトンネル等を使う。
+失効(ID は認証Cookieの3番目の値):
+
+    curl -X POST -H 'X-Komainu-Admin: 1' '127.0.0.1:9090/revoke?id=ID'
 
 ## テスト
     go test ./...
-    go test -run x -bench .
-    node e2e.js http://127.0.0.1:8080 5   # 起動中のサーバーに対して(Node 18+)
+    go test -race ./...
+    ./e2e_nginx.sh   # 要 nginx openssl node python3 curl
+    ./loadtest.sh    # 100人同時 x 3回
 
-## 仕組み
-1. 待機列から3〜5人をランダムに選び、リーダーもランダムに決める(-wait 経過で不足なら直接検証)。
-2. 全員が固有シードの X, Y から C = XY mod 65521 を計算(バイナリで提出)。
-3. リーダーが Freivalds 法(2回)でメンバー全員分を検証。自分の分は Komainu が必ず検証。
-4. Komainu の監査: おとり(偽の結果)を1件混入、否認は全件再検証、承認は最低1件+確率 -audit。
-   嘘が見つかれば全件再検証し、リーダーだけを不合格にする。
-5. 離脱・期限切れは直接検証へ自動で切り替える。
+## 限界
+- ハッシュPoWより検証負荷が小さいとは言えない(結果の転送 2n² バイトと監査がある)。
+- 監査外の結託や、一部だけ調べるリーダーは通る可能性がある。
+- 状態はメモリ内(単一インスタンス)。Botのコストを上げる防御で、完全な遮断はできない。
 
-## 未確定事項(暫定値と限界)
-| 項目 | 現状 |
-|---|---|
-| 計算量 | 人数ごとに 128(暫定)。実端末で計測して調整 |
-| 端末性能差 | 期限(-task 30秒)に余裕を持たせる。自己申告の性能は偽れるので使わない |
-| 2人 | 既定は直接検証。-pair でグループ化 |
-| 待機時間 | 3秒(暫定) |
-| 結託 | ランダム編成、同一IP除外、抜き打ち監査。監査外の不正は通る可能性が残る |
-| リーダーの手抜き | おとりは未検証の承認を検出する。一部だけ調べる手抜きは見抜けず、監査頼み |
+## 負荷試験の記録(2026-12-26、開発用コンテナ、クライアントも同じマシン)
 
-## 計算方式の比較
-| 方式 | サーバー検証 | 特徴 |
-|---|---|---|
-| 行列積+Freivalds(採用) | O(n²) | 再計算より軽い。結果の転送が 2n² バイト |
-| ハッシュPoW(Anubis型) | ハッシュ1回 | サーバー負荷と通信量は本方式よりずっと小さい |
-| 全再計算 | O(n³) | 重い |
-| 複数人の多数決 | 比較のみ | 同じ課題を配るので使い回しと結託に弱い |
+    100/100 passed
+    run 1: 3441 ms
+    100/100 passed
+    run 2: 4518 ms
+    100/100 passed
+    run 3: 4390 ms
+    {"avg_verify_ms":0.30595000523560206,"counters":{"Verifications":191,"Delegated":109,"Direct":1,"Groups":77,"Dissolved":0,"LeaderFaults":0,"Tokens":300,"VerifyNanos":58436451},"estimated_saved_ms":33.34855057068062,"verify_total_ms":58.436451}
 
-参考実測(開発環境, n=128): Freivalds 約0.21ms、全再計算 約2.9ms。
+## 設定ファイルとAI(任意)
+    cp komainu.example.json komainu.json   # 編集する
+    ./komainu -config komainu.json -check-config
+    ./komainu -config komainu.json -target http://127.0.0.1:3000
 
-## 負荷の実測
-http://127.0.0.1:9090 に検証回数・時間・委任数を出力(estimated_saved_ms は概算)。
-通信の中継コストは含まないので、実際の効果は同じ負荷を通常時と -group=false で流し、プロセスのCPU時間を比べること。
-監査があるため削減は一部: 監査率25%の平均で3人なら約2.25/3件、5人なら約2.75/5件を Komainu が検証する。
-**重要**: ハッシュPoWの方が検証は軽いので、本方式がAnubisより低負荷とは言えない。
+- 設定の変更は**すべて再起動が必要**。再起動なしで反映されるのはAIのモデルファイルだけ。
+- 評価順: レート制限 → priority順のクローラー/ルール(最初の一致) → AI(DENY/ALLOW以外を厳しくする)。
+- クローラー拒否はUAの自己申告に基づくため、偽装は防げない。一覧は例なので各社の公開情報で更新する。
+- AIは既定で無効。有効時も strength が monitor なら記録のみ。low / medium は単独検証へ、high は高スコアを拒否する。
 
-## 本番前の注意
-- TLS終端を前段に置くと全員が同一IPに見える(X-Forwarded-For は偽装対策のため信用しない)。要対応。
-- 状態はメモリ内(単一インスタンス)。検索エンジン用の許可リストは未実装(robots.txt と /.well-known/ のみ素通し)。
-- この防御はBotのコストを上げるもので、完全には遮断できない。
+    pip install -r ai/requirements.txt
+    python3 ai/engine.py serve --model model.joblib        # 127.0.0.1:9100
+    python3 ai/engine.py feedback logs/ai-日付.jsonl ID >> normal.jsonl   # 誤検知の記録
+    python3 ai/engine.py train normal.jsonl -o model.joblib               # 自動で再読込
+    python3 ai/engine.py bench
 
-## 追加機能
-- `-trusted 127.0.0.1/32`: 前段の Nginx/Caddy を信頼し、X-Forwarded-For / Proto を採用(前段側で Proto を必ず上書きすること)。
-- `-key-file`: 署名鍵と失効リストを保存。失効は `curl -X POST -H 'X-Komainu-Admin: 1' '127.0.0.1:9090/revoke?id=ID'`(ID はCookieの3番目の値)。
-- `-rate -max-queue -max-mem`: 流量と上限。
-- `-policy rules.json`: 上から順に評価。クローラー許可は UA だけでなく、公式公開のIP範囲を cidr に併記すること。
-
-      [{"action":"DIRECT","path":"/admin"},
-       {"action":"DENY","ua":"(?i)badbot"},
-       {"action":"ALLOW","ua":"Googlebot","cidr":["ここに公式の範囲/CIDR"]}]
-
-- 管理ポート: /healthz /readyz /metrics(Prometheus形式)。
-- 違反履歴のあるIPは単独検証、リーダー不正の後10分間は監査率100%。
-- 「前段プロキシ未対応」「起動ごとの鍵」という上の記述は解消済み。
-
-## 公開前の設定
-- Nginx: `deploy/nginx.conf`。
-- 管理ポート: 既定は 127.0.0.1 のみ。外部公開には環境変数 KOMAINU_ADMIN_TOKEN(16文字以上)が必須で、`Authorization: Bearer` を付ける(/healthz は除く)。通信は暗号化されないため、外部からはSSHトンネル等を使う。
-- ALLOW: UA・ヘッダー条件には cidr が必須。クローラーは各社の公式ドキュメントで公開されるIP範囲を定期的に取り込む。
-- 書き換えるのはレスポンスヘッダーのみ。本文内の内部URLは後段アプリ側で公開URLを設定する。
-
-## 追加テスト
-- `./e2e_nginx.sh`: Nginx(TLS)経由のリダイレクト、Cookie、管理ポート非公開。
-- 負荷: `-distinct-ip=false -max-per-ip 500 -rate 100000` で起動し `node e2e.js http://127.0.0.1:8080 100`(試験用の設定。本番では使わない)。
+Go→PythonはローカルHTTPで2秒ごとに非同期で送るため、応答待ちはリクエストに影響しない。停止・タイムアウト時は新しい判定がなくなり(古い判定は1分で失効)、Go単独で動く。プロセスの再起動は systemd 等で行う。
+**注意:** 初期モデルは合成データ製で精度は未検証。まず monitor で実データを集めること。学習データに攻撃を混ぜない。model.joblib は読み込み時にコードを実行できる形式なので、自分で作ったものだけを使う。

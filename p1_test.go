@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,39 @@ func TestIPv6ProxyAndCompact(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(c.KeyFile + ".revoked"); string(b) != "new 1099511627776\n" {
 		t.Fatal(string(b))
+	}
+}
+
+func TestEncodedPathAndCookieDomain(t *testing.T) {
+	target, _ := url.Parse("http://app.svc.internal:3000/base")
+	rewrite := func(loc, cookie string) http.Header {
+		req := httptest.NewRequest("GET", "http://www.example.com/", nil)
+		req.Header.Set("X-Forwarded-Proto", "https")
+		res := &http.Response{Request: req, Header: http.Header{}}
+		res.Header.Set("Location", loc)
+		res.Header.Set("Set-Cookie", cookie)
+		rewriteResponse(target)(res)
+		return res.Header
+	}
+	for in, want := range map[string]string{
+		"http://app.svc.internal:3000/base/a%2Fb%20c?q=%2F#x%2F": "https://www.example.com/a%2Fb%20c?q=%2F#x%2F",
+		"/base/a%2Fb":              "/a%2Fb",
+		"/base%2Fa":                "/base%2Fa",
+		"/base//evil.example":      "/evil.example",
+		"https://other.test/a%2Fb": "https://other.test/a%2Fb",
+	} {
+		if got := rewrite(in, "a=1").Get("Location"); got != want {
+			t.Fatal(in, got)
+		}
+	}
+	for domain, keep := range map[string]bool{"app.svc.internal": false, ".svc.internal": false, "internal": false,
+		"example.com": true, "www.example.com": true, "other.test": true} {
+		got := rewrite("/", "a=1; Domain="+domain).Get("Set-Cookie")
+		if strings.Contains(got, "Domain") != keep {
+			t.Fatal(domain, got)
+		}
+	}
+	if s := adminServer(":0", nil); s.ReadHeaderTimeout == 0 || s.ReadTimeout == 0 || s.WriteTimeout == 0 {
+		t.Fatal("タイムアウト未設定")
 	}
 }

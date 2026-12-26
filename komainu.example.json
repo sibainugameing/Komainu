@@ -1,0 +1,8 @@
+{
+  "trusted_proxies": ["127.0.0.1/32"],
+  "priority": ["crawlers", "rules"],
+  "crawlers": { "deny": ["GPTBot", "CCBot", "ClaudeBot"], "allow": [] },
+  "rules": [{ "action": "DIRECT", "path": "/admin" }],
+  "rate_limits": [{ "path": "/login", "per_minute": 10 }],
+  "ai": { "enabled": false, "url": "http://127.0.0.1:9100", "strength": "monitor", "timeout_ms": 500, "log_dir": "logs", "keep_days": 14 }
+}

@@ -40,6 +40,27 @@ func stripBase(p, base string) string {
 	return p
 }
 
+// dropDomain は、後段自身かその親ドメインの指定で、公開ホストには使えないものを判定する。
+// 削除するとCookieは公開ホスト限定になる。無関係なドメインは触らない(ブラウザが拒否する)。
+func dropDomain(domain, backend, public string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.Trim(s, ".")) }
+	d, b := norm(domain), norm(backend)
+	if h, _, err := net.SplitHostPort(public); err == nil {
+		public = h
+	}
+	pub := norm(public)
+	if pub == d || (net.ParseIP(pub) == nil && strings.HasSuffix(pub, "."+d)) {
+		return false
+	}
+	return b == d || (net.ParseIP(b) == nil && strings.HasSuffix(b, "."+d)) || (loopback(d) && loopback(b))
+}
+
+// adminServer は低速なリクエストに占有されないよう期限を設定する。
+func adminServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+}
+
 // rewriteResponse はヘッダー内の内部アドレスを公開側に置き換える(本文は対象外)。
 func rewriteResponse(target *url.URL) func(*http.Response) error {
 	return func(res *http.Response) error {
@@ -54,8 +75,17 @@ func rewriteResponse(target *url.URL) func(*http.Response) error {
 				}
 				u.Scheme, u.Host, u.User = res.Request.Header.Get("X-Forwarded-Proto"), res.Request.Host, nil
 			}
-			if strings.HasPrefix(u.Path, "/") {
-				u.Path, u.RawPath = stripBase(u.Path, target.Path), ""
+			// %2F などを保つため、エンコードされたままのパスを扱う。
+			old := u.EscapedPath()
+			if esc := stripBase(old, target.EscapedPath()); esc != old && strings.HasPrefix(old, "/") {
+				if u.Host == "" { // //host と解釈される外部リダイレクトを防ぐ
+					esc = "/" + strings.TrimLeft(esc, "/")
+				}
+				if dec, err := url.PathUnescape(esc); err == nil {
+					u.Path, u.RawPath = dec, esc
+				}
+			} else if u.Host == "" {
+				continue // 変更不要なら元の値のまま
 			}
 			res.Header.Set(name, u.String())
 		}
@@ -66,8 +96,7 @@ func rewriteResponse(target *url.URL) func(*http.Response) error {
 			for i, part := range strings.Split(c, ";") {
 				k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
 				if i > 0 && strings.EqualFold(k, "Domain") {
-					d := strings.TrimPrefix(v, ".")
-					if strings.EqualFold(d, target.Hostname()) || (loopback(d) && loopback(target.Hostname())) {
+					if dropDomain(v, target.Hostname(), res.Request.Host) {
 						continue // 公開ホスト限定のCookieにする
 					}
 				}
