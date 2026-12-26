@@ -85,7 +85,7 @@ Komainu 自体はHTTPで待ち受ける。TLSは Nginx などで終端する(`de
 - 設定の変更は**すべて再起動が必要**。再起動なしで反映されるのはAIのモデルファイルだけ。
 - 評価順: レート制限 → priority順のクローラー/ルール(最初の一致) → AI(DENY/ALLOW以外を厳しくする)。
 - クローラー拒否はUAの自己申告に基づくため、偽装は防げない。一覧は例なので各社の公開情報で更新する。
-- AIは既定で無効。有効時も strength が monitor なら記録のみ。low / medium は単独検証へ、high は高スコアを拒否する。
+- AIは既定で無効。有効時も strength が monitor なら記録のみ。段階は下の「AIの判定と一時拒否」を参照。
 
     pip install -r ai/requirements.txt
     python3 ai/engine.py serve --model model.joblib        # 127.0.0.1:9100
@@ -110,3 +110,12 @@ Go→PythonはローカルHTTPで2秒ごとに非同期で送るため、応答�
 認証画面の柴犬は抽選(見た目のみ): 赤柴63% / 桜20% / 黒柴10% / 黄金4% / サイバー2% / 虹1%。
 合成データのAIモデルは拒否せず、単独検証までにする。
 15秒間通知のない利用者は、期限を待たずにグループから外す。
+
+## AIの判定と一時拒否(上の古いAI説明より優先)
+- GoとAIのBot度(0〜100)を Go6:AI4 で統合。評価合格モデルでAIが override_score 以上ならAIを採用する。
+- low: 70以上で単独検証。medium: 50以上で単独検証、70以上は遅延も。high: 80以上で隔離(組に入れず重い課題)、AIと統合値が override_score 以上で一時拒否。monitor は記録のみ。
+- 拒否は block_seconds(最大1時間)で自動解除、延長なし、解除後は同じ時間だけ再拒否しない。永久拒否はない。状態は再起動で消える。
+- 一覧 `curl 127.0.0.1:9090/blocks`、解除 `curl -X POST -H 'X-Komainu-Admin: 1' '127.0.0.1:9090/unblock?id=ID'`。履歴は log_dir の block-*.jsonl。
+- 拒否権限: `train train.jsonl` の後、**別に集めた実通信データ**で `evaluate eval.jsonl`(正常100件・攻撃20件以上、誤検知率1%以下、検出率50%以上で合格)。
+- 可視化: `python3 ai/engine.py report data.jsonl --logs 'logs/ai-*.jsonl' -o report.html`
+- block_mode decoy は誤検知した利用者にも偽ページが出るので注意。

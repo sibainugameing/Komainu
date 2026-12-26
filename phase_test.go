@@ -116,10 +116,10 @@ func TestLogoutPersistsAndSlowAI(t *testing.T) {
 	a := newAI(AIConfig{URL: slow.URL, Strength: "high", TimeoutMS: 50})
 	req := traffic(a)
 	a.flush()
-	if a.Errors != 1 || a.action(req) != "" {
+	if a.Errors != 1 || a.clients[a.id(req)].score != 0 {
 		t.Fatal("遅延時に判定が残った")
 	}
-	if a.level(0.9) != "DIRECT" {
+	if a.level(100, 100) == "BLOCK" {
 		t.Fatal("合成モデルで拒否した")
 	}
 	if bump(map[string]int{}, "a") != 1 {

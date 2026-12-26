@@ -4,5 +4,5 @@
   "crawlers": { "deny": ["GPTBot", "CCBot", "ClaudeBot"], "allow": [] },
   "rules": [{ "action": "DIRECT", "path": "/admin" }],
   "rate_limits": [{ "path": "/login", "per_minute": 10 }],
-  "ai": { "enabled": false, "url": "http://127.0.0.1:9100", "strength": "monitor", "timeout_ms": 500, "log_dir": "logs", "keep_days": 14 }
+  "ai": { "enabled": false, "url": "http://127.0.0.1:9100", "strength": "monitor", "timeout_ms": 500, "log_dir": "logs", "keep_days": 14, "override_score": 90, "block_seconds": 300, "block_scope": "session", "block_mode": "deny", "delay_ms": 1000 }
 }

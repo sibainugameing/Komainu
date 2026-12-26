@@ -6,42 +6,43 @@
 <meta name="robots" content="noindex">
 <title>アクセスを確認中</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f3ee;--card:#fff;--ink:#221d18;--sub:#6b625a;--line:#e8e1d8;--acc:#d9772b;--coat:#e08a3c;--cream:#fff4e3;--face:#2b211b}
-@media(prefers-color-scheme:dark){:root{--bg:#141210;--card:#1f1c19;--ink:#f4efe9;--sub:#b0a69b;--line:#35302a;--acc:#f0954a}}
-body[data-r=sakura]{--bg:#fdeef2;--card:#fff;--ink:#44222f;--sub:#7d5262;--line:#f3d3dc;--acc:#d6537a;--coat:#eba06f}
-body[data-r=moon]{--bg:#0b1030;--card:#141b45;--ink:#eef0ff;--sub:#a9b0dd;--line:#2a3366;--acc:#93a5ff;--coat:#39333a;--face:#0c0a0d}
-body[data-r=gold]{--bg:#14100a;--card:#221b0e;--ink:#fff3cf;--sub:#cdb983;--line:#4a3d1c;--acc:#f0c040;--coat:#e8b230}
-body[data-r=rainbow]{--bg:#111018;--card:#1c1a28;--ink:#fff;--sub:#c9c6da;--line:#35324a;--acc:#ff6fae;--coat:#ff8fb8}
-body[data-r=cyber]{--bg:#05070d;--card:#0a101c;--ink:#d8fbff;--sub:#7fb6c4;--line:#133a4a;--acc:#00e5ff;--coat:#2b4157;--cream:#b9d9e6;--face:#05070d}
+/* 使う色は --c(1画面に1色)、白、文字の黒だけ */
+:root{color-scheme:light;--c:#e8701a}
+body[data-r=sakura]{--c:#e0527f}
+body[data-r=moon]{--c:#2438a8}
+body[data-r=gold]{--c:#c8920a}
+body[data-r=cyber]{--c:#009fcc}
+body[data-r=rainbow]{--c:#d81b8c}
 *{box-sizing:border-box;margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.7 "Hiragino Sans","Noto Sans JP",Meiryo,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px;text-align:center}
-body[data-r=cyber]{background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:32px 32px;font-family:ui-monospace,Menlo,Consolas,monospace}
-main{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:28px 24px 20px;box-shadow:0 18px 50px #0002}
-[data-r=cyber] main{border-radius:4px;border-color:var(--acc);box-shadow:0 0 28px #00e5ff55}
+body{background:#fff;color:#000;font:16px/1.7 "Hiragino Sans","Noto Sans JP",Meiryo,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px;text-align:center}
+body[data-r=cyber]{background-image:linear-gradient(var(--c) 1px,transparent 1px),linear-gradient(90deg,var(--c) 1px,transparent 1px);background-size:40px 40px;font-family:ui-monospace,Menlo,Consolas,monospace}
+main{width:100%;max-width:380px;background:#fff;border:2px solid var(--c);border-radius:24px;padding:28px 24px 20px}
+[data-r=cyber] main{border-radius:2px}
+[data-r=rainbow] main,[data-r=rainbow] .fx span{display:block;animation:hue 4s linear infinite}
+@keyframes hue{to{filter:hue-rotate(360deg)}}
 svg{width:170px;max-width:70%}
-.coat{fill:var(--coat)}.cream{fill:var(--cream)}.face{fill:var(--face)}
-.line{fill:none;stroke:var(--face);stroke-width:4;stroke-linejoin:miter}
+.coat{fill:var(--c)}.white{fill:#fff}
+.cut{fill:none;stroke:#fff;stroke-width:2.5}
+.line{fill:none;stroke-width:4}
+.edge{fill:none;stroke:var(--c);stroke-width:4}
+.eye{stroke:#fff}.mouth{stroke:var(--c)}
 .open{transform-origin:100px 94px;animation:blink 4s infinite}
 @keyframes blink{0%,94%,100%{transform:none}97%{transform:scaleY(.1)}}
 .happy,.sad,.visor,.done .open,.fail .open{display:none}
 .done .happy,.fail .sad,[data-r=cyber] .visor{display:inline}
-[data-r=rainbow] svg{animation:hue 4s linear infinite}
-@keyframes hue{to{filter:hue-rotate(360deg)}}
-#badge{display:inline-block;color:var(--acc);border:1px solid var(--acc);border-radius:99px;padding:0 12px;font-size:.75rem}
+#badge{display:inline-block;border:2px solid var(--c);border-radius:99px;padding:0 12px;font-size:.75rem}
 h1{font-size:1.25rem;margin:12px 0 4px;text-wrap:balance}
-#s{min-height:3.4em;color:var(--sub);font-size:.9375rem;text-wrap:balance}
-.bar{height:10px;background:var(--line);border-radius:99px;overflow:hidden;margin:12px 0 8px}
-#fill{height:100%;width:8%;background:var(--acc);border-radius:inherit;transition:width .4s}
-.busy #fill{animation:pulse 1.4s ease-in-out infinite}
-@keyframes pulse{50%{opacity:.55}}
-small,details{color:var(--sub);font-size:.8125rem}
-details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+#s{min-height:3.4em;font-size:.9375rem;text-wrap:balance}
+.bar{height:12px;border:2px solid var(--c);border-radius:99px;overflow:hidden;margin:12px 0 8px}
+#fill{height:100%;width:8%;background:var(--c);transition:width .4s}
+small,details{font-size:.8125rem}
+details{margin-top:16px;border-top:2px solid var(--c);padding-top:12px}
 summary{cursor:pointer}
 details p{text-align:left;margin-top:8px}
-button{font:inherit;font-weight:700;background:var(--acc);color:var(--card);border:0;border-radius:99px;padding:10px 28px;margin-top:8px;cursor:pointer}
-:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+button{font:inherit;font-weight:700;background:#fff;color:#000;border:3px solid var(--c);border-radius:99px;padding:8px 28px;margin-top:8px;cursor:pointer}
+:focus-visible{outline:3px solid #000;outline-offset:3px}
 [hidden]{display:none}
-.fx{position:fixed;z-index:-1;top:-5vh;left:0;pointer-events:none;color:var(--acc);animation:fall linear infinite}
+.fx{position:fixed;z-index:-1;top:-5vh;left:0;pointer-events:none;color:var(--c);animation:fall linear infinite}
 @keyframes fall{to{transform:translateY(112vh) rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.fx{display:none}}
 </style>
@@ -50,18 +51,17 @@ button{font:inherit;font-weight:700;background:var(--acc);color:var(--card);bord
 <main id="m" class="busy">
   <svg viewBox="0 0 200 180" role="img" aria-label="柴犬">
     <path class="coat" d="M34 14 80 52H120L166 14 178 96 150 138 100 172 50 138 22 96Z"/>
-    <path fill="#000" opacity=".14" d="M100 52H120L166 14 178 96 150 138 100 172Z"/>
-    <path fill="#fff" opacity=".2" d="M34 14 80 52 22 96ZM80 52H100V92Z"/>
-    <path fill="#000" opacity=".28" d="M42 33 68 55 37 76ZM158 33 132 55 163 76Z"/>
-    <path class="cream" d="M22 96 66 112 100 92 134 112 178 96 150 138 100 172 50 138Z"/>
-    <path fill="#000" opacity=".08" d="M100 92 134 112 178 96 150 138 100 172Z"/>
-    <path class="cream" d="M54 76 70 66 80 76ZM146 76 130 66 120 76Z"/>
-    <path class="open face" d="M56 86 80 94 73 101 62 98ZM144 86 120 94 127 101 138 98Z"/>
-    <path class="happy line" d="M58 98 68 89 78 98M122 98 132 89 142 98"/>
-    <path class="sad line" d="M58 90 78 99M142 90 122 99"/>
-    <path class="face" d="M85 123H115L100 141Z"/>
-    <path class="line" d="M100 141V151L87 158M100 151 113 158"/>
-    <g class="visor"><path d="M38 82H162L150 106H114L100 96 86 106H50Z" fill="#00e5ff" opacity=".9"/><path d="M50 89H150" stroke="#fff" stroke-width="2"/></g>
+    <path class="white" d="M42 33 68 55 37 76ZM158 33 132 55 163 76Z"/>
+    <path class="white" d="M22 96 66 112 100 92 134 112 178 96 150 138 100 172 50 138Z"/>
+    <path class="white" d="M54 76 70 66 80 76ZM146 76 130 66 120 76Z"/>
+    <path class="cut" d="M34 14 80 52 100 92 120 52 166 14M80 52 22 96M120 52 178 96"/>
+    <path class="edge" d="M34 14 80 52H120L166 14 178 96 150 138 100 172 50 138 22 96Z"/>
+    <path class="open white" d="M56 86 80 94 73 101 62 98ZM144 86 120 94 127 101 138 98Z"/>
+    <path class="happy line eye" d="M58 98 68 89 78 98M122 98 132 89 142 98"/>
+    <path class="sad line eye" d="M58 90 78 99M142 90 122 99"/>
+    <path class="coat" d="M85 123H115L100 141Z"/>
+    <path class="line mouth" d="M100 141V151L87 158M100 151 113 158"/>
+    <g class="visor"><path class="white" d="M38 82H162L150 106H114L100 96 86 106H50Z"/><path class="line mouth" d="M50 90H150"/></g>
   </svg>
   <p><span id="badge"></span></p>
   <h1 id="h">アクセスを確認しています</h1>
@@ -87,7 +87,7 @@ $('badge').textContent = `${name} ・ 出現率${rate}%`;
 for (let i = 0; mark && i < 14; i++) {
   const f = document.createElement('span');
   f.className = 'fx';
-  f.textContent = mark;
+  f.append(Object.assign(document.createElement('span'), { textContent: mark }));
   f.setAttribute('aria-hidden', 'true');
   f.style.cssText = `left:${Math.random() * 100}vw;animation-duration:${5 + Math.random() * 6}s;animation-delay:-${Math.random() * 9}s`;
   document.body.append(f);

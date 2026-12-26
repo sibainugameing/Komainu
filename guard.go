@@ -304,6 +304,24 @@ func (k *Komainu) Admin(backend string) http.Handler {
 			fmt.Fprintf(w, "komainu_%s %g\n", x.n, x.v)
 		}
 	})
+	mux.HandleFunc("/blocks", func(w http.ResponseWriter, _ *http.Request) {
+		list := obj{}
+		if k.ai != nil {
+			k.ai.mu.Lock()
+			for key, b := range k.ai.blocks {
+				if time.Now().Before(b[0]) {
+					list[key] = b[0].Unix()
+				}
+			}
+			k.ai.mu.Unlock()
+		}
+		reply(w, list)
+	})
+	mux.HandleFunc("/unblock", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("X-Komainu-Admin") == "" || k.ai == nil || !k.ai.unblock(r.URL.Query().Get("id")) {
+			http.Error(w, "not found", 404)
+		}
+	})
 	mux.HandleFunc("/revoke", func(w http.ResponseWriter, r *http.Request) {
 		// 独自ヘッダー必須: ブラウザ経由のCSRFを防ぐ
 		if r.Method != http.MethodPost || r.Header.Get("X-Komainu-Admin") == "" || r.URL.Query().Get("id") == "" || strings.ContainsAny(r.URL.Query().Get("id"), " \n") {

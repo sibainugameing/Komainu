@@ -14,6 +14,16 @@ class EngineTest(unittest.TestCase):
         recs = [{"features": NORMAL, "label": "normal"}, {"features": BOT, "label": "attack"}]
         self.assertEqual(engine.evaluate(m, recs, 0.63)["recall"], 1.0)
 
+    def test_approval_needs_separate_data(self):
+        train = engine.synthetic(500)
+        b = engine.bundle(train)
+        same = [{"features": r, "label": "normal"} for r in train]
+        attack = [{"features": [5.3 + i / 100, 1, 0, 1, .05, .7], "label": "attack"} for i in range(30)]
+        engine.approve(b, same + attack, 0.65)
+        self.assertFalse(b["meta"]["approved"])  # 学習と同じデータは評価に使えない
+        page = engine.report(b, attack, [{"go": 80, "ai": 90}], [{"ts": 0, **b["meta"]}])
+        self.assertIn("<svg", page)
+
     def test_rejects_bad_input(self):
         m = engine.fit(engine.synthetic(300))
         for rows in ([[1, 2]], [[float("nan")] * 6]):

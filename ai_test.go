@@ -22,7 +22,7 @@ func TestAIDownKeepsProxy(t *testing.T) {
 	k.ai = newAI(AIConfig{URL: "http://127.0.0.1:1", Strength: "high", TimeoutMS: 100})
 	r := traffic(k.ai)
 	k.ai.flush()
-	if k.ai.Errors != 1 || k.decide(r, "/") != "GROUP" {
+	if k.ai.Errors != 1 || k.decide(r, "/") != "DIRECT" {
 		t.Fatal("AI停止時にGo単独で動かない")
 	}
 }
@@ -42,7 +42,7 @@ func TestAIEngine(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 		r = traffic(a)
 		a.flush()
-		if a.action(r) != "" {
+		if a.assess(r) != "" {
 			return
 		}
 	}

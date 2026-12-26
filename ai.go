@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"log"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -30,6 +32,11 @@ type AIConfig struct {
 	TimeoutMS int    `json:"timeout_ms"`
 	LogDir    string `json:"log_dir"`
 	KeepDays  int    `json:"keep_days"`
+	Override  int    `json:"override_score"` // AIがこれ以上ならGoの判定より優先
+	BlockSec  int    `json:"block_seconds"`  // 一時拒否の長さ(最大3600)
+	Scope     string `json:"block_scope"`    // session / ip
+	Mode      string `json:"block_mode"`     // deny / decoy
+	DelayMS   int    `json:"delay_ms"`
 }
 
 type hit struct {
@@ -43,7 +50,8 @@ type client struct {
 	finger uint64
 	hits   []hit
 	dirty  bool
-	score  float64
+	score  float64 // AIのBot度 0〜100
+	why    []string
 	until  time.Time // この時刻まで score が有効
 }
 
@@ -61,11 +69,12 @@ type AI struct {
 	clients        map[string]*client
 	http           http.Client
 	Errors, LastMS int64
-	trained        bool // 実データで学習したモデルか
+	trained        bool                    // 実データの評価に合格したモデルか
+	blocks         map[string][2]time.Time // 拒否の終了時刻, 再拒否禁止の終了時刻
 }
 
 func newAI(c AIConfig) *AI {
-	return &AI{cfg: c, secret: randBytes(32), clients: map[string]*client{},
+	return &AI{cfg: c, secret: randBytes(32), clients: map[string]*client{}, blocks: map[string][2]time.Time{},
 		http: http.Client{Timeout: time.Duration(c.TimeoutMS) * time.Millisecond}}
 }
 
@@ -125,7 +134,14 @@ func (a *AI) flush() {
 	now := time.Now()
 	var ids []string
 	var rows [][]float64
+	var gos []int
+	var gwhy [][]string
 	a.mu.Lock()
+	for key, b := range a.blocks {
+		if now.After(b[1]) {
+			delete(a.blocks, key)
+		}
+	}
 	peers := map[uint64]map[string]bool{}
 	for id, c := range a.clients {
 		for len(c.hits) > 0 && now.Sub(c.hits[0].t) > aiWindow {
@@ -145,14 +161,16 @@ func (a *AI) flush() {
 	for id, c := range a.clients {
 		if c.dirty && len(c.hits) >= 5 && len(ids) < 500 {
 			c.dirty = false
-			ids, rows = append(ids, id), append(rows, features(c.hits, len(peers[c.finger])))
+			f := features(c.hits, len(peers[c.finger]))
+			g, w := goScore(f, "-", true)
+			ids, rows, gos, gwhy = append(ids, id), append(rows, f), append(gos, g), append(gwhy, w)
 		}
 	}
 	a.mu.Unlock()
 	if len(ids) == 0 {
 		return
 	}
-	scores, err := a.ask(rows)
+	scores, why, err := a.ask(rows)
 	a.mu.Lock()
 	a.LastMS = time.Since(now).Milliseconds()
 	if err != nil {
@@ -163,74 +181,172 @@ func (a *AI) flush() {
 	}
 	var out bytes.Buffer
 	for i, id := range ids {
+		ai := botness(scores[i])
 		if c := a.clients[id]; c != nil {
-			c.score, c.until = scores[i], now.Add(aiWindow)
+			c.score, c.why, c.until = float64(ai), why[i], now.Add(aiWindow)
 		}
-		json.NewEncoder(&out).Encode(obj{"ts": now.Unix(), "id": id, "features": rows[i], "score": scores[i], "action": a.level(scores[i])})
+		total := a.combine(gos[i], ai, true)
+		json.NewEncoder(&out).Encode(obj{"ts": now.Unix(), "id": id, "features": rows[i], "ai": ai, "go": gos[i],
+			"total": total, "action": a.level(total, ai), "ai_reasons": why[i], "go_reasons": gwhy[i]})
 	}
 	a.mu.Unlock() // ファイル書き込みはロックの外
-	a.write(now, out.Bytes())
+	a.write("ai", now, out.Bytes())
 }
 
-func (a *AI) ask(rows [][]float64) ([]float64, error) {
+func (a *AI) ask(rows [][]float64) ([]float64, [][]string, error) {
 	b, _ := json.Marshal(obj{"rows": rows})
 	res, err := a.http.Post(a.cfg.URL+"/score", "application/json", bytes.NewReader(b))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer res.Body.Close()
 	var v struct {
 		Scores  []float64
+		Reasons [][]string
 		Trained bool
 	}
-	if err = json.NewDecoder(res.Body).Decode(&v); err != nil {
-		return nil, err
+	if err = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&v); err != nil {
+		return nil, nil, err
 	}
-	if res.StatusCode != 200 || len(v.Scores) != len(rows) {
-		return nil, fmt.Errorf("不正な応答 %d", res.StatusCode)
+	if res.StatusCode != 200 || len(v.Scores) != len(rows) || len(v.Reasons) != len(rows) {
+		return nil, nil, fmt.Errorf("不正な応答 %d", res.StatusCode)
+	}
+	same := len(rows) >= 20
+	for _, s := range v.Scores {
+		if !(s >= 0 && s <= 1) {
+			return nil, nil, fmt.Errorf("異常なスコア %v", s)
+		}
+		same = same && s == v.Scores[0]
+	}
+	if same {
+		return nil, nil, fmt.Errorf("全件が同じスコア(モデル異常の疑い)")
 	}
 	a.mu.Lock()
 	a.trained = v.Trained
 	a.mu.Unlock()
-	return v.Scores, nil
+	return v.Scores, v.Reasons, nil
 }
 
-// level はスコアを強度に応じた措置にする。monitor は記録のみ。
-func (a *AI) level(score float64) string {
-	th := map[string][2]float64{"low": {0.66, 2}, "medium": {0.63, 2}, "high": {0.58, 0.72}}
-	t, ok := th[a.cfg.Strength]
-	switch {
-	case !ok || score < t[0]:
-		return ""
-	case score >= t[1] && a.trained: // 合成モデルでは拒否しない
-		return "DENY"
+// botness は Isolation Forest の値(0.45〜0.70)を 0〜100 に換算する。
+func botness(raw float64) int { return int(math.Round(math.Max(0, math.Min(100, (raw-0.45)*400)))) }
+
+// goScore は固定ルールによる Bot度と理由。ua="-" はヘッダー由来の項目を省く。
+func goScore(f []float64, ua string, lang bool) (score int, why []string) {
+	add := func(ok bool, n int, reason string) {
+		if ok {
+			score += n
+			why = append(why, reason)
+		}
 	}
-	return "DIRECT"
+	add(ua == "", 30, "User-Agentなし")
+	add(toolUA.MatchString(ua), 40, "自動化ツールのUser-Agent")
+	add(!lang || (f != nil && f[3] > 0.9), 30, "Accept-Languageなし")
+	add(f != nil && f[0] > math.Log1p(60), 20, "高頻度")
+	add(f != nil && f[0] > math.Log1p(10) && f[4] < 0.2, 20, "間隔が機械的")
+	return min(score, 100), why
 }
 
-func (a *AI) action(r *http.Request) string {
-	id := a.id(r)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if c := a.clients[id]; c != nil && time.Now().Before(c.until) {
-		return a.level(c.score)
+var toolUA = regexp.MustCompile(`(?i)curl|wget|python|scrapy|go-http|headless`)
+
+func (a *AI) combine(g, ai int, known bool) int {
+	switch {
+	case !known:
+		return g
+	case ai >= a.cfg.Override && a.trained:
+		return ai
+	}
+	return (6*g + 4*ai) / 10
+}
+
+// level: monitor は記録のみ。BLOCK は high かつ評価合格モデルかつAIが非常に高い場合だけ。
+func (a *AI) level(total, ai int) string {
+	s := a.cfg.Strength
+	switch {
+	case s == "monitor":
+		return ""
+	case s == "high" && a.trained && ai >= a.cfg.Override && total >= a.cfg.Override:
+		return "BLOCK"
+	case s == "high" && total >= 80:
+		return "ISOLATE"
+	case s != "low" && total >= 70:
+		return "DELAY"
+	case total >= 70 || (s != "low" && total >= 50):
+		return "DIRECT"
 	}
 	return ""
 }
 
-func (a *AI) write(now time.Time, b []byte) {
+func (a *AI) assess(r *http.Request) string {
+	id := a.id(r)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var f []float64
+	ai, known := 0, false
+	if c := a.clients[id]; c != nil {
+		if len(c.hits) >= 5 {
+			f = features(c.hits, 1)
+		}
+		ai, known = int(c.score), time.Now().Before(c.until)
+	}
+	g, _ := goScore(f, r.UserAgent(), r.Header.Get("Accept-Language") != "")
+	return a.level(a.combine(g, ai, known), ai)
+}
+
+func (a *AI) blockKey(r *http.Request) string {
+	if a.cfg.Scope == "ip" {
+		return "ip:" + limitKey(clientIP(r))
+	}
+	return a.id(r)
+}
+
+// blocked は拒否中かを返し、必要なら拒否を開始する。期間は延長せず、解除後は同じ長さの猶予を置く。
+func (a *AI) blocked(r *http.Request, start bool) bool {
+	key, now := a.blockKey(r), time.Now()
+	a.mu.Lock()
+	b, seen := a.blocks[key]
+	if now.Before(b[0]) || !start || now.Before(b[1]) || (!seen && len(a.blocks) >= 1000) {
+		a.mu.Unlock()
+		return now.Before(b[0])
+	}
+	d := time.Duration(a.cfg.BlockSec) * time.Second
+	a.blocks[key] = [2]time.Time{now.Add(d), now.Add(2 * d)}
+	a.mu.Unlock()
+	a.event("block", key)
+	return true
+}
+
+func (a *AI) unblock(key string) bool {
+	a.mu.Lock()
+	b, ok := a.blocks[key]
+	if ok {
+		a.blocks[key] = [2]time.Time{{}, b[1]}
+	}
+	a.mu.Unlock()
+	if ok {
+		a.event("unblock", key)
+	}
+	return ok
+}
+
+func (a *AI) event(what, key string) {
+	now := time.Now()
+	b, _ := json.Marshal(obj{"ts": now.Unix(), "event": what, "id": key, "seconds": a.cfg.BlockSec})
+	a.write("block", now, append(b, '\n'))
+}
+
+func (a *AI) write(kind string, now time.Time, b []byte) {
 	if a.cfg.LogDir == "" {
 		return
 	}
-	f, err := os.OpenFile(filepath.Join(a.cfg.LogDir, "ai-"+now.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(filepath.Join(a.cfg.LogDir, kind+"-"+now.Format("2006-01-02")+".jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		log.Print(err)
 		return
 	}
 	defer f.Close()
 	f.Write(b)
-	old, _ := filepath.Glob(filepath.Join(a.cfg.LogDir, "ai-*.jsonl"))
-	limit := "ai-" + now.AddDate(0, 0, -a.cfg.KeepDays).Format("2006-01-02") + ".jsonl"
+	old, _ := filepath.Glob(filepath.Join(a.cfg.LogDir, kind+"-*.jsonl"))
+	limit := kind + "-" + now.AddDate(0, 0, -a.cfg.KeepDays).Format("2006-01-02") + ".jsonl"
 	for _, p := range old {
 		if filepath.Base(p) < limit {
 			os.Remove(p)

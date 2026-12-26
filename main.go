@@ -142,6 +142,9 @@ func (k *Komainu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			k.ai.observe(r)
 		}
 		action := k.decide(r, r.URL.Path)
+		if k.ai != nil && action != "ALLOW" && action != "DENY" && k.defend(w, r) {
+			return
+		}
 		t := k.token(r)
 		switch {
 		case action == "DENY":
@@ -197,7 +200,7 @@ func (k *Komainu) join(w http.ResponseWriter, r *http.Request) {
 	}
 	ip, now := clientIP(r), time.Now()
 	action := k.decide(r, r.URL.Query().Get("path"))
-	if action == "DENY" {
+	if action == "DENY" || (k.ai != nil && action != "ALLOW" && k.ai.blocked(r, false)) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
@@ -217,6 +220,9 @@ func (k *Komainu) join(w http.ResponseWriter, r *http.Request) {
 	k.sessions[s.id] = s
 	if s.strict = action == "DIRECT" || k.strikes[ip].n > 0; s.strict {
 		k.direct(s, now)
+		if k.ai != nil && k.ai.assess(r) == "ISOLATE" {
+			s.n = min(512, s.n*3/2) // 隔離: 組に入れず、重い課題を全件検証
+		}
 	} else {
 		k.queue = append(k.queue, s)
 		k.match(now)
