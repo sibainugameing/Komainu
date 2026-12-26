@@ -21,6 +21,14 @@ function matrix(seed, n) {
 }
 
 function multiply(x, y, n) {
+  const g = multiplySteps(x, y, n);
+  let s;
+  while (!(s = g.next()).done);
+  return s.value;
+}
+
+// 16行ごとに中断できる行列積(計算中も生存通知を送るため)。
+function* multiplySteps(x, y, n) {
   const A = matrix(x, n), B = matrix(y, n), C = new Uint16Array(n * n), row = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     row.fill(0);
@@ -29,6 +37,7 @@ function multiply(x, y, n) {
       for (let j = 0; j < n; j++) row[j] += a * B[k * n + j];
     }
     for (let j = 0; j < n; j++) C[i * n + j] = row[j] % P;
+    if (i % 16 === 15) yield;
   }
   return C;
 }
@@ -73,7 +82,12 @@ async function komainu(base, report, fetcher = fetch) {
         if (t.state === 'fail' || t.state === 'retry') break;
         if (t.state === 'compute') {
           report({ step: 1, text: t.leader ? '計算しています。今回はあなたが確認役です。' : '計算しています。' });
-          await call('result?id=' + id, { method: 'POST', body: multiply(t.x, t.y, t.n) });
+          const job = multiplySteps(t.x, t.y, t.n);
+          let step, last = Date.now();
+          while (!(step = job.next()).done) {
+            if (Date.now() - last > 2000) { await call('poll?id=' + id); last = Date.now(); }
+          }
+          await call('result?id=' + id, { method: 'POST', body: step.value });
         } else if (t.state === 'verify') {
           report({ step: 2, text: '組になった人の計算結果を確かめています。' });
           const verdict = [];

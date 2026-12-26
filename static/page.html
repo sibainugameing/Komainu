@@ -16,7 +16,7 @@ svg{width:200px;max-width:70%;fill:var(--shu)}
 .busy .cell{animation:lit 1.8s ease-in-out infinite;animation-delay:var(--d)}
 .done .cell{fill:var(--shu)}
 @keyframes lit{40%{fill:var(--shu)}}
-h1{font:600 1.5rem/1.5 "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;margin:24px 0 4px}
+h1{font:600 1.5rem/1.5 "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;margin:24px 0 4px;text-wrap:balance}
 #s{min-height:3.4em;color:var(--sub);text-wrap:balance}
 ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:20px 0 16px;font-size:.8125rem;color:var(--sub)}
 li{border-top:4px solid var(--line);padding-top:8px}
@@ -26,10 +26,19 @@ small,details{color:var(--sub);font-size:.8125rem}
 details{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
 summary{cursor:pointer}
 details p{text-align:left;margin-top:8px}
+#badge{display:inline-block;border:1px solid var(--shu);border-radius:99px;padding:0 12px;font-size:.75rem;margin-top:12px}
+body[data-r=sakura]{--bg:#fbeef1;--ink:#4a2433;--sub:#7d5262;--line:#e8c5cf;--shu:#c2436a}
+body[data-r=moon]{--bg:#0b1030;--ink:#eef0ff;--sub:#a9b0dd;--line:#2a3366;--shu:#8fa2ff}
+body[data-r=gold]{--bg:#14100a;--ink:#fff3cf;--sub:#cdb983;--line:#4a3d1c;--shu:#e8b93b}
+body[data-r=rainbow]{--bg:#111018;--ink:#fff;--sub:#c9c6da;--line:#35324a;--shu:#ff6fae}
+body[data-r=rainbow] svg{animation:hue 4s linear infinite}
+@keyframes hue{to{filter:hue-rotate(360deg)}}
+.fx{z-index:-1;position:fixed;top:-5vh;pointer-events:none;color:var(--shu);animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(112vh) rotate(360deg)}}
 button{font:inherit;font-weight:600;background:var(--shu);color:#fff;border:0;border-radius:4px;padding:10px 28px;margin-bottom:12px;cursor:pointer}
 :focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 [hidden]{display:none}
-@media(prefers-reduced-motion:reduce){.busy .cell{animation:none}}
+@media(prefers-reduced-motion:reduce){.busy .cell,body[data-r=rainbow] svg{animation:none}.fx{display:none}}
 </style>
 </head>
 <body>
@@ -39,6 +48,7 @@ button{font:inherit;font-weight:600;background:var(--shu);color:#fff;border:0;bo
     <path d="M24 58H176V70H24ZM44 40H58L54 156H38ZM142 40H156L162 156H146Z"/>
     <g id="g"></g>
   </svg>
+  <p id="badge"></p>
   <h1 id="h">アクセスを確認しています</h1>
   <p id="s" role="status">準備しています…</p>
   <ol id="steps"><li class="on">仲間を待つ</li><li>計算する</li><li>結果を確かめる</li></ol>
@@ -58,6 +68,26 @@ for (let i = 0; i < 16; i++) {
   for (const [k, v] of Object.entries({ x: 72 + x * 15, y: 86 + y * 15, width: 11, height: 11, class: 'cell' })) c.setAttribute(k, v);
   c.style.setProperty('--d', (x + y) * 0.15 + 's');
   $('g').append(c);
+}
+// 見た目だけの抽選。認証の強さや結果には影響しない。[id, 名前, 確率%, 舞うもの]
+const looks = [['rainbow', 'UR 虹の鳥居', 1, '✦'], ['gold', 'SSR 黄金の鳥居', 4, '✧'], ['moon', 'SR 月夜の鳥居', 10, '★'],
+  ['sakura', 'R 桜の鳥居', 20, '✿'], ['', 'N 朱の鳥居', 65, '']];
+let roll = Math.random() * 100;
+const [look, name, , mark] = looks.find(l => (roll -= l[2]) < 0) || looks[4];
+document.body.dataset.r = look;
+let seen = [name];
+try {
+  seen = [...new Set([...JSON.parse(localStorage.getItem('komainu-looks') || '[]'), name])];
+  localStorage.setItem('komainu-looks', JSON.stringify(seen));
+} catch {}
+$('badge').textContent = `${name}(発見 ${Math.min(seen.length, 5)}/5)`;
+for (let i = 0; mark && i < 14; i++) {
+  const f = document.createElement('span');
+  f.className = 'fx';
+  f.textContent = mark;
+  f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = `left:${Math.random() * 100}vw;animation-duration:${5 + Math.random() * 6}s;animation-delay:-${Math.random() * 9}s`;
+  document.body.append(f);
 }
 const start = Date.now();
 const timer = setInterval(() => $('t').textContent = `経過 ${Math.floor((Date.now() - start) / 1000)}秒`, 1000);

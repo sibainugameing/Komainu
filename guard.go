@@ -135,6 +135,25 @@ func (k *Komainu) realIP(r *http.Request) {
 	}
 }
 
+const tableMax = 20000
+
+// bump は表が満杯なら新しいキーを超過扱いにする(メモリ上限を優先)。
+func bump(m map[string]int, key string) int {
+	if _, ok := m[key]; !ok && len(m) >= tableMax {
+		return int(^uint(0) >> 1)
+	}
+	m[key]++
+	return m[key]
+}
+
+// limitKey は IPv6 を /64 にまとめる(アドレス使い捨て対策)。
+func limitKey(ip string) string {
+	if p := net.ParseIP(ip); p != nil && p.To4() == nil {
+		return subnet(ip)
+	}
+	return ip
+}
+
 // limited はIPごとの1秒あたりの回数制限。
 func (k *Komainu) limited(ip string) bool {
 	k.mu.Lock()
@@ -142,8 +161,7 @@ func (k *Komainu) limited(ip string) bool {
 	if now := time.Now().Unix(); now != k.window {
 		k.window, k.hits = now, map[string]int{}
 	}
-	k.hits[ip]++
-	return k.hits[ip] > k.cfg.Rate
+	return bump(k.hits, limitKey(ip)) > k.cfg.Rate
 }
 
 func (k *Komainu) issue(w http.ResponseWriter, r *http.Request, s *Session) {

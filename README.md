@@ -13,11 +13,11 @@
 | -key-file | 署名鍵。失効リストは同名 + .revoked (komainu.key) |
 | -trusted | 信頼する前段プロキシのCIDR、カンマ区切り(なし) |
 | -policy | ルールのJSON(なし) |
-| -wait / -task | グループ成立待ち(3s) / 計算期限(30s) |
-| -audit | 承認結果の監査率(0.25) |
-| -n -n3 -n4 -n5 | 行列サイズ(128) |
+| -wait / -task | グループ成立待ち(3s) / 計算期限(90s) |
+| -audit | 承認結果の監査率(0.5) |
+| -n -n3 -n4 -n5 | 行列サイズ(256) |
 | -pair / -group / -distinct-ip | 2人組(false) / グループ方式(true) / サブネット分散(true) |
-| -rate / -max-per-ip / -max-queue / -max-mem | 毎秒API回数(50) / 同時認証数(20) / 待機列(1000) / メモリ目安MB(256) |
+| -rate / -max-per-ip / -max-queue / -max-mem | 毎秒API回数(50) / 同時認証数(20) / 待機列(1000) / メモリ目安MB(512) |
 
 ## 仕組み
 1. 待機列から3〜5人を選び、リーダーをランダムに決める。
@@ -89,9 +89,24 @@ Komainu 自体はHTTPで待ち受ける。TLSは Nginx などで終端する(`de
 
     pip install -r ai/requirements.txt
     python3 ai/engine.py serve --model model.joblib        # 127.0.0.1:9100
-    python3 ai/engine.py feedback logs/ai-日付.jsonl ID >> normal.jsonl   # 誤検知の記録
-    python3 ai/engine.py train normal.jsonl -o model.joblib               # 自動で再読込
+    python3 ai/engine.py label logs/ai-日付.jsonl ID normal >> data.jsonl  # 誤検知は normal、攻撃は attack
+    python3 ai/engine.py evaluate data.jsonl --model model.joblib        # 学習に使っていないデータで評価
+    python3 ai/engine.py train data.jsonl -o model.joblib               # 自動で再読込
     python3 ai/engine.py bench
 
 Go→PythonはローカルHTTPで2秒ごとに非同期で送るため、応答待ちはリクエストに影響しない。停止・タイムアウト時は新しい判定がなくなり(古い判定は1分で失効)、Go単独で動く。プロセスの再起動は systemd 等で行う。
 **注意:** 初期モデルは合成データ製で精度は未検証。まず monitor で実データを集めること。学習データに攻撃を混ぜない。model.joblib は読み込み時にコードを実行できる形式なので、自分で作ったものだけを使う。
+
+## インストールと更新(systemd)
+    go build -trimpath -o komainu . && sudo install komainu /usr/local/bin/
+    sudo mkdir -p /etc/komainu /opt/komainu && sudo cp -r ai /opt/komainu/
+    sudo komainu -init-config /etc/komainu/komainu.json && sudo chmod 644 /etc/komainu/komainu.json
+    sudo cp deploy/*.service /etc/systemd/system/ && sudo systemctl daemon-reload
+    sudo systemctl enable --now komainu      # AIも使う場合は komainu-ai も
+更新は再ビルド → install → `systemctl restart komainu`。log_dir は相対パス(logs)のままにする。AIのPython依存はシステムの python3 に入れる。
+
+## 現在の既定値と認証画面
+行列サイズ256・監査率0.5・計算期限90秒。全件監査は `-audit 1`。
+認証画面は N65% / R20% / SR10% / SSR4% / UR1% の5種類(見た目のみ)。
+合成データのAIモデルは拒否せず、単独検証までにする。
+15秒間通知のない利用者は、期限を待たずにグループから外す。

@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +32,20 @@ type File struct {
 		} `json:"allow"`
 	} `json:"crawlers"`
 	AI AIConfig `json:"ai"`
+}
+
+//go:embed komainu.example.json
+var exampleConfig []byte
+
+// writeExample は既存ファイルを上書きしない。
+func writeExample(name string) error {
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(exampleConfig)
+	return err
 }
 
 func (c *Config) loadFile(name string) error {
@@ -115,11 +131,10 @@ func (k *Komainu) overLimit(r *http.Request) bool {
 		k.minute, k.counts = m, map[string]int{}
 	}
 	over := false
+	p := path.Clean("/" + r.URL.Path) // //login や /a/../login で回避させない
 	for i, l := range k.cfg.Limits {
-		if under(r.URL.Path, l.Path) {
-			key := fmt.Sprint(i, " ", clientIP(r))
-			k.counts[key]++
-			over = over || k.counts[key] > l.PerMinute
+		if under(p, l.Path) {
+			over = bump(k.counts, fmt.Sprint(i, " ", limitKey(clientIP(r)))) > l.PerMinute || over
 		}
 	}
 	return over

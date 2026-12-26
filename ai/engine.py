@@ -1,5 +1,5 @@
 """Komainu の AI 判定エンジン(分析のみ。判断は Go が行う)。
-serve [--model m.joblib] / train data.jsonl... -o m.joblib / feedback LOG ID / bench"""
+serve / train data.jsonl... -o m.joblib / label LOG ID normal|attack / evaluate data.jsonl... / bench"""
 import argparse, json, os, random, resource, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -28,14 +28,41 @@ def score(model, rows):
     return (-model.score_samples(x)).tolist()
 
 
+def valid(r):
+    f = r.get("features")
+    return (r.get("label") in ("normal", "attack") and isinstance(f, list) and len(f) == N
+            and all(type(v) in (int, float) and np.isfinite(v) and v >= 0 for v in f))
+
+
+def training_rows(recs):
+    """学習は normal ラベルだけ。ラベルなし・壊れた行があれば中止する。"""
+    recs = list(recs)
+    if not all(valid(r) for r in recs):
+        raise ValueError("ラベル(normal/attack)か features が不正な行があります")
+    rows = [r["features"] for r in recs if r["label"] == "normal"]
+    if len(rows) < 200:
+        raise ValueError("normal が200件以上必要")
+    return rows
+
+
+def evaluate(model, recs, threshold):
+    recs = [r for r in recs if valid(r)]
+    flagged = [s >= threshold for s in score(model, [r["features"] for r in recs])] if recs else []
+    c = lambda label, f: sum(r["label"] == label and x == f for r, x in zip(recs, flagged))
+    tp, fn, fp, tn = c("attack", True), c("attack", False), c("normal", True), c("normal", False)
+    return {"precision": tp / (tp + fp) if tp + fp else None, "recall": tp / (tp + fn) if tp + fn else None,
+            "false_positive_rate": fp / (fp + tn) if fp + tn else None}
+
+
 def serve(path, port):
-    state = {"model": fit(synthetic()), "mtime": None}
+    state = {"model": fit(synthetic()), "mtime": None, "trained": False}
 
     def current():
         if path and os.path.exists(path) and os.path.getmtime(path) != state["mtime"]:
             state["mtime"] = os.path.getmtime(path)
             try:  # 壊れたモデルは無視して現行を使い続ける
                 state["model"] = joblib.load(path)
+                state["trained"] = True
             except Exception as e:
                 print("model load failed:", e, file=sys.stderr)
         return state["model"]
@@ -48,7 +75,9 @@ def serve(path, port):
                 size = int(self.headers.get("Content-Length", 0))
                 if self.path != "/score" or not 0 < size <= 1 << 20:
                     raise ValueError("bad request")
-                body = json.dumps({"scores": score(current(), json.loads(self.rfile.read(size))["rows"])}).encode()
+                model = current()
+                rows = json.loads(self.rfile.read(size))["rows"]
+                body = json.dumps({"scores": score(model, rows), "trained": state["trained"]}).encode()
                 self.send_response(200)
             except Exception:
                 body = b"{}"
@@ -72,25 +101,28 @@ def records(files):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=["serve", "train", "feedback", "bench"])
+    p.add_argument("cmd", choices=["serve", "train", "label", "evaluate", "bench"])
     p.add_argument("args", nargs="*")
     p.add_argument("--model")
     p.add_argument("--port", type=int, default=9100)
+    p.add_argument("--threshold", type=float, default=0.63)
     p.add_argument("-o", "--out", default="model.joblib")
     a = p.parse_args()
     if a.cmd == "serve":
         serve(a.model, a.port)
     elif a.cmd == "train":
-        rows = [r["features"] for r in records(a.args)]
-        if len(rows) < 200:
-            sys.exit("学習には200件以上必要")
-        joblib.dump(fit(rows), a.out + ".tmp")
+        joblib.dump(fit(training_rows(records(a.args))), a.out + ".tmp")
         os.replace(a.out + ".tmp", a.out)
-    elif a.cmd == "feedback":  # 誤検知を「正常」データとして出力する
-        log, ident = a.args
+    elif a.cmd == "label":  # 人が確認した結果を記録する(誤検知は normal)
+        log, ident, label = a.args
+        if label not in ("normal", "attack"):
+            sys.exit("label は normal か attack")
         for r in records([log]):
             if r["id"] == ident:
-                print(json.dumps({**r, "label": "false_positive"}))
+                print(json.dumps({**r, "label": label}))
+    elif a.cmd == "evaluate":
+        model = joblib.load(a.model) if a.model else fit(synthetic())
+        print(evaluate(model, records(a.args), a.threshold))
     else:
         model, rows = fit(synthetic()), synthetic(500)
         t = time.perf_counter()

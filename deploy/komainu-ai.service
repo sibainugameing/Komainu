@@ -1,0 +1,11 @@
+[Unit]
+Description=Komainu AI engine
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /opt/komainu/ai/engine.py serve
+Restart=always
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

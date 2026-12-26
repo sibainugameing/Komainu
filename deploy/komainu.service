@@ -1,0 +1,15 @@
+[Unit]
+Description=Komainu
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=komainu
+WorkingDirectory=/var/lib/komainu
+ExecStart=/usr/local/bin/komainu -config /etc/komainu/komainu.json -listen 127.0.0.1:8080 -key-file /var/lib/komainu/komainu.key
+Restart=always
+NoNewPrivileges=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

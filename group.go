@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const silence = 15 * time.Second
+
 type State int
 
 const (
@@ -183,7 +185,9 @@ func (k *Komainu) tick(now time.Time) {
 		if g.done || g.leader.judging {
 			continue
 		}
-		if now.After(g.leaderDL) || (g.leader.result == nil && now.After(g.memberDL)) {
+		// 閉じられた画面を期限まで待たない(計算中も2秒ごとに通知が来る)
+		silent := func(s *Session) bool { return now.Sub(s.seen) > silence }
+		if now.After(g.leaderDL) || silent(g.leader) || (g.leader.result == nil && now.After(g.memberDL)) {
 			k.dissolve(g, now)
 			continue
 		}
@@ -195,7 +199,7 @@ func (k *Komainu) tick(now time.Time) {
 		for _, s := range g.members {
 			if s.result != nil {
 				ready = append(ready, s)
-			} else {
+			} else if !silent(s) {
 				missing = true
 			}
 		}

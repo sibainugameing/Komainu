@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"math"
 	"net/http"
@@ -19,7 +20,7 @@ import (
 const (
 	aiWindow  = time.Minute
 	aiClients = 10000
-	aiSamples = 200
+	aiSamples = 100
 )
 
 type AIConfig struct {
@@ -33,16 +34,23 @@ type AIConfig struct {
 
 type hit struct {
 	t         time.Time
-	path      string
+	path      uint64 // 長いパスでメモリが膨らまないようハッシュで保持
 	get, lang bool
 }
 
 type client struct {
-	ip, finger string
-	hits       []hit
-	dirty      bool
-	score      float64
-	until      time.Time // この時刻まで score が有効
+	ip     string
+	finger uint64
+	hits   []hit
+	dirty  bool
+	score  float64
+	until  time.Time // この時刻まで score が有効
+}
+
+func hash(s string) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(s))
+	return h.Sum64()
 }
 
 // AI は行動を記録し、Python へ非同期に問い合わせる。リクエストは待たせない。
@@ -53,6 +61,7 @@ type AI struct {
 	clients        map[string]*client
 	http           http.Client
 	Errors, LastMS int64
+	trained        bool // 実データで学習したモデルか
 }
 
 func newAI(c AIConfig) *AI {
@@ -76,10 +85,10 @@ func (a *AI) observe(r *http.Request) {
 		if len(a.clients) >= aiClients {
 			return
 		}
-		c = &client{ip: clientIP(r), finger: r.UserAgent() + "\n" + r.Header.Get("Accept-Language")}
+		c = &client{ip: clientIP(r), finger: hash(r.UserAgent() + "\n" + r.Header.Get("Accept-Language"))}
 		a.clients[id] = c
 	}
-	c.hits = append(c.hits, hit{now, r.URL.Path, r.Method == "GET", r.Header.Get("Accept-Language") != ""})
+	c.hits = append(c.hits, hit{now, hash(r.URL.Path), r.Method == "GET", r.Header.Get("Accept-Language") != ""})
 	if len(c.hits) > aiSamples {
 		c.hits = c.hits[1:]
 	}
@@ -88,7 +97,7 @@ func (a *AI) observe(r *http.Request) {
 
 // features: 回数, パス多様性, 非GET率, 言語ヘッダー欠落率, 間隔の揺らぎ, 同じ指紋のIP数
 func features(h []hit, peers int) []float64 {
-	paths := map[string]bool{}
+	paths := map[uint64]bool{}
 	var post, nolang, sum, sq float64
 	for i, x := range h {
 		paths[x.path] = true
@@ -117,7 +126,7 @@ func (a *AI) flush() {
 	var ids []string
 	var rows [][]float64
 	a.mu.Lock()
-	peers := map[string]map[string]bool{}
+	peers := map[uint64]map[string]bool{}
 	for id, c := range a.clients {
 		for len(c.hits) > 0 && now.Sub(c.hits[0].t) > aiWindow {
 			c.hits = c.hits[1:]
@@ -145,10 +154,10 @@ func (a *AI) flush() {
 	}
 	scores, err := a.ask(rows)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.LastMS = time.Since(now).Milliseconds()
 	if err != nil {
 		a.Errors++
+		a.mu.Unlock()
 		log.Printf("ai: %v (Go単独で継続)", err)
 		return
 	}
@@ -159,6 +168,7 @@ func (a *AI) flush() {
 		}
 		json.NewEncoder(&out).Encode(obj{"ts": now.Unix(), "id": id, "features": rows[i], "score": scores[i], "action": a.level(scores[i])})
 	}
+	a.mu.Unlock() // ファイル書き込みはロックの外
 	a.write(now, out.Bytes())
 }
 
@@ -169,13 +179,19 @@ func (a *AI) ask(rows [][]float64) ([]float64, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
-	var v struct{ Scores []float64 }
+	var v struct {
+		Scores  []float64
+		Trained bool
+	}
 	if err = json.NewDecoder(res.Body).Decode(&v); err != nil {
 		return nil, err
 	}
 	if res.StatusCode != 200 || len(v.Scores) != len(rows) {
 		return nil, fmt.Errorf("不正な応答 %d", res.StatusCode)
 	}
+	a.mu.Lock()
+	a.trained = v.Trained
+	a.mu.Unlock()
 	return v.Scores, nil
 }
 
@@ -186,7 +202,7 @@ func (a *AI) level(score float64) string {
 	switch {
 	case !ok || score < t[0]:
 		return ""
-	case score >= t[1]:
+	case score >= t[1] && a.trained: // 合成モデルでは拒否しない
 		return "DENY"
 	}
 	return "DIRECT"

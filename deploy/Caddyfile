@@ -1,0 +1,4 @@
+example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+# Komainu 側: -trusted 127.0.0.1/32

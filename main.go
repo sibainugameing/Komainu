@@ -49,9 +49,9 @@ type Config struct {
 }
 
 func defaultConfig() Config {
-	return Config{N: 128, Sizes: map[int]int{2: 128, 3: 128, 4: 128, 5: 128},
-		Wait: 3 * time.Second, Task: 30 * time.Second, Idle: 5 * time.Second, TTL: 5 * time.Minute,
-		TokenTTL: time.Hour, Audit: 0.25, DistinctIP: true, MaxPerIP: 20, MaxSessions: 5000, Secret: randBytes(32), MaxQueue: 1000, Rate: 50}
+	return Config{N: 256, Sizes: map[int]int{2: 256, 3: 256, 4: 256, 5: 256},
+		Wait: 3 * time.Second, Task: 90 * time.Second, Idle: 5 * time.Second, TTL: 5 * time.Minute,
+		TokenTTL: time.Hour, Audit: 0.5, DistinctIP: true, MaxPerIP: 20, MaxSessions: 5000, Secret: randBytes(32), MaxQueue: 1000, Rate: 50}
 }
 
 type Metrics struct {
@@ -156,6 +156,8 @@ func (k *Komainu) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// 本体の読み取り期限はKomainuのAPIにだけ設ける
+	http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
 	if k.limited(clientIP(r)) {
 		http.Error(w, "rate limited", 429)
 		return
@@ -388,12 +390,12 @@ func main() {
 	flag.IntVar(&c.MaxPerIP, "max-per-ip", c.MaxPerIP, "IPごとの同時認証数")
 	flag.IntVar(&c.Rate, "rate", c.Rate, "IPごとの毎秒API回数")
 	flag.IntVar(&c.MaxQueue, "max-queue", c.MaxQueue, "待機列の上限")
-	maxMem := flag.Int("max-mem", 256, "計算結果に使うメモリ上限の目安(MB)")
+	maxMem := flag.Int("max-mem", 512, "計算結果に使うメモリ上限の目安(MB)")
 	group := flag.Bool("group", true, "false で全員を直接検証(比較用)")
 	n := flag.Int("n", c.N, "直接検証時の行列サイズ")
-	n3 := flag.Int("n3", 128, "3人時のサイズ")
-	n4 := flag.Int("n4", 128, "4人時のサイズ")
-	n5 := flag.Int("n5", 128, "5人時のサイズ")
+	n3 := flag.Int("n3", c.N, "3人時のサイズ")
+	n4 := flag.Int("n4", c.N, "4人時のサイズ")
+	n5 := flag.Int("n5", c.N, "5人時のサイズ")
 	flag.DurationVar(&c.Wait, "wait", c.Wait, "グループ成立を待つ時間")
 	flag.DurationVar(&c.Task, "task", c.Task, "計算の期限")
 	flag.Float64Var(&c.Audit, "audit", c.Audit, "承認された結果の監査率 0〜1")
@@ -401,7 +403,14 @@ func main() {
 	flag.BoolVar(&c.DistinctIP, "distinct-ip", true, "同一IPを同じグループにしない")
 	configFile := flag.String("config", "", "設定ファイル(JSON)")
 	check := flag.Bool("check-config", false, "設定を検証して終了")
+	initConfig := flag.String("init-config", "", "設定ファイルの雛形を書き出して終了")
 	flag.Parse()
+	if *initConfig != "" {
+		if err := writeExample(*initConfig); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	c.N, c.Sizes = *n, map[int]int{2: *n3, 3: *n3, 4: *n4, 5: *n5}
 	biggest := max(*n, *n3, *n4, *n5, 8)
 	c.MaxSessions = min(c.MaxSessions, (*maxMem<<20)/(4*biggest*biggest))
@@ -430,23 +439,7 @@ func main() {
 	if err != nil || u.Host == "" {
 		log.Fatal("-target が不正です")
 	}
-	proxy := &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
-		p.SetURL(u)
-		p.SetXForwarded()
-		if p.In.Header.Get("X-Komainu-Https") == "1" {
-			p.Out.Header.Set("X-Forwarded-Proto", "https")
-		}
-		p.Out.Header.Del("X-Komainu-Https")
-		p.Out.Host = p.In.Host
-		cs := p.Out.Cookies() // 認証Cookieは後段に渡さない
-		p.Out.Header.Del("Cookie")
-		for _, ck := range cs {
-			if ck.Name != cookie {
-				p.Out.AddCookie(ck)
-			}
-		}
-	}}
-	proxy.ModifyResponse, proxy.ErrorHandler = rewriteResponse(u), proxyError
+	proxy := newProxy(u)
 	token := os.Getenv("KOMAINU_ADMIN_TOKEN")
 	if err := checkAdmin(*admin, token); err != nil {
 		log.Fatal(err)
@@ -483,7 +476,7 @@ func main() {
 	}()
 	go func() { log.Fatal(adminServer(*admin, requireToken(token, k.Admin(hostPort(u)))).ListenAndServe()) }()
 	log.Printf("Komainu %s -> %s (metrics %s)", *listen, u, *admin)
-	srv := &http.Server{Addr: *listen, Handler: k, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
+	srv := &http.Server{Addr: *listen, Handler: k, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 32 << 10, IdleTimeout: time.Minute}
 	log.Fatal(srv.ListenAndServe())
 }
 
@@ -497,4 +490,25 @@ func hostPort(u *url.URL) string {
 		}
 	}
 	return net.JoinHostPort(u.Hostname(), port)
+}
+
+func newProxy(u *url.URL) *httputil.ReverseProxy {
+	proxy := &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(u)
+		p.SetXForwarded()
+		if p.In.Header.Get("X-Komainu-Https") == "1" {
+			p.Out.Header.Set("X-Forwarded-Proto", "https")
+		}
+		p.Out.Header.Del("X-Komainu-Https")
+		p.Out.Host = p.In.Host
+		cs := p.Out.Cookies() // 認証Cookieは後段に渡さない
+		p.Out.Header.Del("Cookie")
+		for _, ck := range cs {
+			if ck.Name != cookie {
+				p.Out.AddCookie(ck)
+			}
+		}
+	}}
+	proxy.ModifyResponse, proxy.ErrorHandler = rewriteResponse(u), proxyError
+	return proxy
 }
