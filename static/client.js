@@ -83,8 +83,9 @@ async function komainu(base, report, fetcher = fetch) {
         if (t.state === 'compute') {
           report({ step: 1, text: t.leader ? '計算しています。今回はあなたが確認役です。' : '計算しています。' });
           const job = multiplySteps(t.x, t.y, t.n);
-          let step, last = Date.now();
+          let step, last = Date.now(), rows = 0;
           while (!(step = job.next()).done) {
+            report({ ratio: (rows += 16) / t.n });
             if (Date.now() - last > 2000) { await call('poll?id=' + id); last = Date.now(); }
           }
           await call('result?id=' + id, { method: 'POST', body: step.value });

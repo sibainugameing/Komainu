@@ -6,81 +6,82 @@
 <meta name="robots" content="noindex">
 <title>アクセスを確認中</title>
 <style>
-:root{color-scheme:light dark;--bg:#e9edf0;--ink:#1d2a3a;--sub:#566575;--line:#bcc6ce;--shu:#c8371f}
-@media(prefers-color-scheme:dark){:root{--bg:#131c2a;--ink:#eef1f4;--sub:#a2b0bf;--line:#35445a;--shu:#ee5a3c}}
+:root{color-scheme:light dark;--bg:#f6f3ee;--card:#fff;--ink:#221d18;--sub:#6b625a;--line:#e8e1d8;--acc:#d9772b;--coat:#e08a3c;--cream:#fff4e3;--face:#2b211b}
+@media(prefers-color-scheme:dark){:root{--bg:#141210;--card:#1f1c19;--ink:#f4efe9;--sub:#b0a69b;--line:#35302a;--acc:#f0954a}}
+body[data-r=sakura]{--bg:#fdeef2;--card:#fff;--ink:#44222f;--sub:#7d5262;--line:#f3d3dc;--acc:#d6537a;--coat:#eba06f}
+body[data-r=moon]{--bg:#0b1030;--card:#141b45;--ink:#eef0ff;--sub:#a9b0dd;--line:#2a3366;--acc:#93a5ff;--coat:#39333a;--face:#0c0a0d}
+body[data-r=gold]{--bg:#14100a;--card:#221b0e;--ink:#fff3cf;--sub:#cdb983;--line:#4a3d1c;--acc:#f0c040;--coat:#e8b230}
+body[data-r=rainbow]{--bg:#111018;--card:#1c1a28;--ink:#fff;--sub:#c9c6da;--line:#35324a;--acc:#ff6fae;--coat:#ff8fb8}
+body[data-r=cyber]{--bg:#05070d;--card:#0a101c;--ink:#d8fbff;--sub:#7fb6c4;--line:#133a4a;--acc:#00e5ff;--coat:#2b4157;--cream:#b9d9e6;--face:#05070d}
 *{box-sizing:border-box;margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.7 "Hiragino Sans","Noto Sans JP",Meiryo,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center}
-main{width:100%;max-width:360px}
-svg{width:200px;max-width:70%;fill:var(--shu)}
-.cell{fill:var(--line)}
-.busy .cell{animation:lit 1.8s ease-in-out infinite;animation-delay:var(--d)}
-.done .cell{fill:var(--shu)}
-@keyframes lit{40%{fill:var(--shu)}}
-h1{font:600 1.5rem/1.5 "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;margin:24px 0 4px;text-wrap:balance}
-#s{min-height:3.4em;color:var(--sub);text-wrap:balance}
-ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:20px 0 16px;font-size:.8125rem;color:var(--sub)}
-li{border-top:4px solid var(--line);padding-top:8px}
-li.on{border-color:var(--shu);color:var(--ink);font-weight:600}
-li.past{border-color:var(--shu)}
+body{background:var(--bg);color:var(--ink);font:16px/1.7 "Hiragino Sans","Noto Sans JP",Meiryo,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:20px;text-align:center}
+body[data-r=cyber]{background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:32px 32px;font-family:ui-monospace,Menlo,Consolas,monospace}
+main{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:24px;padding:28px 24px 20px;box-shadow:0 18px 50px #0002}
+[data-r=cyber] main{border-radius:4px;border-color:var(--acc);box-shadow:0 0 28px #00e5ff55}
+svg{width:170px;max-width:70%}
+.coat{fill:var(--coat)}.cream{fill:var(--cream)}.face{fill:var(--face)}
+.line{fill:none;stroke:var(--face);stroke-width:4;stroke-linecap:round}
+.open{transform-origin:100px 92px;animation:blink 4s infinite}
+@keyframes blink{0%,94%,100%{transform:none}97%{transform:scaleY(.1)}}
+.happy,.sad,.visor,.done .open,.fail .open{display:none}
+.done .happy,.fail .sad,[data-r=cyber] .visor{display:inline}
+[data-r=rainbow] svg{animation:hue 4s linear infinite}
+@keyframes hue{to{filter:hue-rotate(360deg)}}
+#badge{display:inline-block;color:var(--acc);border:1px solid var(--acc);border-radius:99px;padding:0 12px;font-size:.75rem}
+h1{font-size:1.25rem;margin:12px 0 4px;text-wrap:balance}
+#s{min-height:3.4em;color:var(--sub);font-size:.9375rem;text-wrap:balance}
+.bar{height:10px;background:var(--line);border-radius:99px;overflow:hidden;margin:12px 0 8px}
+#fill{height:100%;width:8%;background:var(--acc);border-radius:inherit;transition:width .4s}
+.busy #fill{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.55}}
 small,details{color:var(--sub);font-size:.8125rem}
-details{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
+details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
 summary{cursor:pointer}
 details p{text-align:left;margin-top:8px}
-#badge{display:inline-block;border:1px solid var(--shu);border-radius:99px;padding:0 12px;font-size:.75rem;margin-top:12px}
-body[data-r=sakura]{--bg:#fbeef1;--ink:#4a2433;--sub:#7d5262;--line:#e8c5cf;--shu:#c2436a}
-body[data-r=moon]{--bg:#0b1030;--ink:#eef0ff;--sub:#a9b0dd;--line:#2a3366;--shu:#8fa2ff}
-body[data-r=gold]{--bg:#14100a;--ink:#fff3cf;--sub:#cdb983;--line:#4a3d1c;--shu:#e8b93b}
-body[data-r=rainbow]{--bg:#111018;--ink:#fff;--sub:#c9c6da;--line:#35324a;--shu:#ff6fae}
-body[data-r=rainbow] svg{animation:hue 4s linear infinite}
-@keyframes hue{to{filter:hue-rotate(360deg)}}
-.fx{z-index:-1;position:fixed;top:-5vh;pointer-events:none;color:var(--shu);animation:fall linear infinite}
-@keyframes fall{to{transform:translateY(112vh) rotate(360deg)}}
-button{font:inherit;font-weight:600;background:var(--shu);color:#fff;border:0;border-radius:4px;padding:10px 28px;margin-bottom:12px;cursor:pointer}
+button{font:inherit;font-weight:700;background:var(--acc);color:var(--card);border:0;border-radius:99px;padding:10px 28px;margin-top:8px;cursor:pointer}
 :focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 [hidden]{display:none}
-@media(prefers-reduced-motion:reduce){.busy .cell,body[data-r=rainbow] svg{animation:none}.fx{display:none}}
+.fx{position:fixed;z-index:-1;top:-5vh;left:0;pointer-events:none;color:var(--acc);animation:fall linear infinite}
+@keyframes fall{to{transform:translateY(112vh) rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.fx{display:none}}
 </style>
 </head>
 <body>
 <main id="m" class="busy">
-  <svg viewBox="0 0 200 160" aria-hidden="true">
-    <path d="M6 14Q100 36 194 14L190 32Q100 52 10 32Z"/>
-    <path d="M24 58H176V70H24ZM44 40H58L54 156H38ZM142 40H156L162 156H146Z"/>
-    <g id="g"></g>
+  <svg viewBox="0 0 200 180" role="img" aria-label="柴犬">
+    <path class="coat" d="M38 92 34 20Q36 10 46 16L92 48ZM162 92l4-72q-2-10-12-4L108 48Z"/>
+    <path class="cream" d="M48 66 46 30 76 52ZM152 66l2-36-30 22Z"/>
+    <path class="coat" d="M100 36C52 36 24 72 24 112c0 38 34 60 76 60s76-22 76-60c0-40-28-76-76-76Z"/>
+    <path class="cream" d="M100 112C86 92 58 100 34 122c8 30 34 50 66 50s58-20 66-50c-24-22-52-30-66-10Z"/>
+    <ellipse class="cream" cx="68" cy="72" rx="11" ry="7"/><ellipse class="cream" cx="132" cy="72" rx="11" ry="7"/>
+    <g class="open face"><ellipse cx="68" cy="92" rx="7" ry="9"/><ellipse cx="132" cy="92" rx="7" ry="9"/></g>
+    <path class="happy line" d="M58 95q10-13 20 0M122 95q10-13 20 0"/>
+    <path class="sad line" d="M58 90q10 9 20 0M122 90q10 9 20 0"/>
+    <path class="face" d="M88 116q12-9 24 0-3 13-12 13t-12-13Z"/>
+    <path class="line" d="M100 129v9q-8 10-19 2M100 138q8 10 19 2"/>
+    <g class="visor"><path d="M40 80h120l-10 26h-36l-14-10-14 10H50Z" fill="#00e5ff" opacity=".85"/><path d="M50 87h100" stroke="#fff" stroke-width="2"/></g>
   </svg>
-  <p id="badge"></p>
+  <p><span id="badge"></span></p>
   <h1 id="h">アクセスを確認しています</h1>
   <p id="s" role="status">準備しています…</p>
-  <ol id="steps"><li class="on">仲間を待つ</li><li>計算する</li><li>結果を確かめる</li></ol>
+  <div class="bar" id="bar" role="progressbar" aria-label="確認の進み具合" aria-valuemin="0" aria-valuemax="100"><div id="fill"></div></div>
   <button id="retry" type="button" hidden>もう一度試す</button>
   <small id="t">経過 0秒</small>
   <noscript><p>確認にはJavaScriptが必要です。有効にして再読み込みしてください。</p></noscript>
   <details>
     <summary>なぜこの画面が出るの?</summary>
-    <p>自動プログラムの大量アクセスを防ぐため、お使いの端末で短い計算をしています。ほかの訪問者と組になり、計算結果を確かめ合うことがあります。終わると自動でページが開きます。</p>
+    <p>自動プログラムの大量アクセスを防ぐため、お使いの端末で計算をしています。ほかの訪問者と組になり、結果を確かめ合うことがあります。終わると自動でページが開きます。</p>
   </details>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-for (let i = 0; i < 16; i++) {
-  const c = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-  const x = i % 4, y = i >> 2;
-  for (const [k, v] of Object.entries({ x: 72 + x * 15, y: 86 + y * 15, width: 11, height: 11, class: 'cell' })) c.setAttribute(k, v);
-  c.style.setProperty('--d', (x + y) * 0.15 + 's');
-  $('g').append(c);
-}
-// 見た目だけの抽選。認証の強さや結果には影響しない。[id, 名前, 確率%, 舞うもの]
-const looks = [['rainbow', 'UR 虹の鳥居', 1, '✦'], ['gold', 'SSR 黄金の鳥居', 4, '✧'], ['moon', 'SR 月夜の鳥居', 10, '★'],
-  ['sakura', 'R 桜の鳥居', 20, '✿'], ['', 'N 朱の鳥居', 65, '']];
+// 見た目だけの抽選。認証の強さや結果には影響しない。[id, 名前, 出現率%, 舞うもの]
+const looks = [['rainbow', 'UR 虹柴', 1, '✦'], ['cyber', 'SSR サイバー柴', 2, '▮'], ['gold', 'SSR 黄金柴', 4, '✧'],
+  ['moon', 'SR 月夜の黒柴', 10, '★'], ['sakura', 'R 桜柴', 20, '✿'], ['', 'N 赤柴', 63, '']];
 let roll = Math.random() * 100;
-const [look, name, , mark] = looks.find(l => (roll -= l[2]) < 0) || looks[4];
+const [look, name, rate, mark] = looks.find(l => (roll -= l[2]) < 0) || looks[5];
 document.body.dataset.r = look;
-let seen = [name];
-try {
-  seen = [...new Set([...JSON.parse(localStorage.getItem('komainu-looks') || '[]'), name])];
-  localStorage.setItem('komainu-looks', JSON.stringify(seen));
-} catch {}
-$('badge').textContent = `${name}(発見 ${Math.min(seen.length, 5)}/5)`;
+$('badge').textContent = `${name} ・ 出現率${rate}%`;
 for (let i = 0; mark && i < 14; i++) {
   const f = document.createElement('span');
   f.className = 'fx';
@@ -93,20 +94,18 @@ const start = Date.now();
 const timer = setInterval(() => $('t').textContent = `経過 ${Math.floor((Date.now() - start) / 1000)}秒`, 1000);
 let id;
 
-function step(n) {
-  [...$('steps').children].forEach((li, i) => {
-    li.className = i < n ? 'past' : i === n ? 'on' : '';
-    li.toggleAttribute('aria-current', i === n);
-  });
+function progress(p) {
+  $('fill').style.width = p + '%';
+  $('bar').setAttribute('aria-valuenow', Math.round(p));
 }
 
 function fail(text) {
   clearInterval(timer);
-  $('m').className = '';
+  $('m').className = 'fail';
   $('h').textContent = '確認できませんでした';
   $('s').textContent = text;
   $('retry').hidden = false;
-  $('t').hidden = $('steps').hidden = true;
+  $('t').hidden = $('bar').hidden = true;
 }
 
 const w = new Worker('/_komainu/client.js?path=' + encodeURIComponent(location.pathname));
@@ -114,7 +113,8 @@ w.onmessage = ({ data }) => {
   if (data.id) id = data.id;
   if (data.failed) return fail(data.text);
   if (data.text) $('s').textContent = data.text;
-  if (data.step !== undefined) step(data.step);
+  if (data.step !== undefined) progress([8, 20, 85, 100][data.step]);
+  if (data.ratio !== undefined) progress(20 + 60 * data.ratio);
   if (data.done) {
     clearInterval(timer);
     $('m').className = 'done';
