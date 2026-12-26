@@ -20,8 +20,8 @@ main{width:100%;max-width:380px;background:var(--card);border:1px solid var(--li
 [data-r=cyber] main{border-radius:4px;border-color:var(--acc);box-shadow:0 0 28px #00e5ff55}
 svg{width:170px;max-width:70%}
 .coat{fill:var(--coat)}.cream{fill:var(--cream)}.face{fill:var(--face)}
-.line{fill:none;stroke:var(--face);stroke-width:4;stroke-linecap:round}
-.open{transform-origin:100px 92px;animation:blink 4s infinite}
+.line{fill:none;stroke:var(--face);stroke-width:4;stroke-linejoin:miter}
+.open{transform-origin:100px 94px;animation:blink 4s infinite}
 @keyframes blink{0%,94%,100%{transform:none}97%{transform:scaleY(.1)}}
 .happy,.sad,.visor,.done .open,.fail .open{display:none}
 .done .happy,.fail .sad,[data-r=cyber] .visor{display:inline}
@@ -49,17 +49,19 @@ button{font:inherit;font-weight:700;background:var(--acc);color:var(--card);bord
 <body>
 <main id="m" class="busy">
   <svg viewBox="0 0 200 180" role="img" aria-label="柴犬">
-    <path class="coat" d="M38 92 34 20Q36 10 46 16L92 48ZM162 92l4-72q-2-10-12-4L108 48Z"/>
-    <path class="cream" d="M48 66 46 30 76 52ZM152 66l2-36-30 22Z"/>
-    <path class="coat" d="M100 36C52 36 24 72 24 112c0 38 34 60 76 60s76-22 76-60c0-40-28-76-76-76Z"/>
-    <path class="cream" d="M100 112C86 92 58 100 34 122c8 30 34 50 66 50s58-20 66-50c-24-22-52-30-66-10Z"/>
-    <ellipse class="cream" cx="68" cy="72" rx="11" ry="7"/><ellipse class="cream" cx="132" cy="72" rx="11" ry="7"/>
-    <g class="open face"><ellipse cx="68" cy="92" rx="7" ry="9"/><ellipse cx="132" cy="92" rx="7" ry="9"/></g>
-    <path class="happy line" d="M58 95q10-13 20 0M122 95q10-13 20 0"/>
-    <path class="sad line" d="M58 90q10 9 20 0M122 90q10 9 20 0"/>
-    <path class="face" d="M88 116q12-9 24 0-3 13-12 13t-12-13Z"/>
-    <path class="line" d="M100 129v9q-8 10-19 2M100 138q8 10 19 2"/>
-    <g class="visor"><path d="M40 80h120l-10 26h-36l-14-10-14 10H50Z" fill="#00e5ff" opacity=".85"/><path d="M50 87h100" stroke="#fff" stroke-width="2"/></g>
+    <path class="coat" d="M34 14 80 52H120L166 14 178 96 150 138 100 172 50 138 22 96Z"/>
+    <path fill="#000" opacity=".14" d="M100 52H120L166 14 178 96 150 138 100 172Z"/>
+    <path fill="#fff" opacity=".2" d="M34 14 80 52 22 96ZM80 52H100V92Z"/>
+    <path fill="#000" opacity=".28" d="M42 33 68 55 37 76ZM158 33 132 55 163 76Z"/>
+    <path class="cream" d="M22 96 66 112 100 92 134 112 178 96 150 138 100 172 50 138Z"/>
+    <path fill="#000" opacity=".08" d="M100 92 134 112 178 96 150 138 100 172Z"/>
+    <path class="cream" d="M54 76 70 66 80 76ZM146 76 130 66 120 76Z"/>
+    <path class="open face" d="M56 86 80 94 73 101 62 98ZM144 86 120 94 127 101 138 98Z"/>
+    <path class="happy line" d="M58 98 68 89 78 98M122 98 132 89 142 98"/>
+    <path class="sad line" d="M58 90 78 99M142 90 122 99"/>
+    <path class="face" d="M85 123H115L100 141Z"/>
+    <path class="line" d="M100 141V151L87 158M100 151 113 158"/>
+    <g class="visor"><path d="M38 82H162L150 106H114L100 96 86 106H50Z" fill="#00e5ff" opacity=".9"/><path d="M50 89H150" stroke="#fff" stroke-width="2"/></g>
   </svg>
   <p><span id="badge"></span></p>
   <h1 id="h">アクセスを確認しています</h1>
