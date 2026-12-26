@@ -33,7 +33,7 @@ function pinnedFetch(rawURL, options = {}) {
         resolve(new Response(Buffer.concat(chunks), {
           status: res.statusCode || 500,
           statusText: res.statusMessage,
-          headers: res.headers,
+          headers: res.headers['content-type'] ? { 'content-type': res.headers['content-type'] } : {},
         }));
       });
     });
@@ -75,7 +75,7 @@ async function runWorker(index) {
       cpuUserMs: Number((cpu.user / 1000).toFixed(2)),
       cpuSystemMs: Number((cpu.system / 1000).toFixed(2)),
       error,
-    });
+    }, () => process.disconnect());
   }
   process.exitCode = ok ? 0 : 1;
 }
