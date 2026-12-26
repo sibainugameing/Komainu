@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>アクセスを確認中</title>
+<style>
+:root{color-scheme:light dark;--bg:#e9edf0;--ink:#1d2a3a;--sub:#566575;--line:#bcc6ce;--shu:#c8371f}
+@media(prefers-color-scheme:dark){:root{--bg:#131c2a;--ink:#eef1f4;--sub:#a2b0bf;--line:#35445a;--shu:#ee5a3c}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.7 "Hiragino Sans","Noto Sans JP",Meiryo,system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px;text-align:center}
+main{width:100%;max-width:360px}
+svg{width:200px;max-width:70%;fill:var(--shu)}
+.cell{fill:var(--line)}
+.busy .cell{animation:lit 1.8s ease-in-out infinite;animation-delay:var(--d)}
+.done .cell{fill:var(--shu)}
+@keyframes lit{40%{fill:var(--shu)}}
+h1{font:600 1.5rem/1.5 "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;margin:24px 0 4px}
+#s{min-height:3.4em;color:var(--sub);text-wrap:balance}
+ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:20px 0 16px;font-size:.8125rem;color:var(--sub)}
+li{border-top:4px solid var(--line);padding-top:8px}
+li.on{border-color:var(--shu);color:var(--ink);font-weight:600}
+li.past{border-color:var(--shu)}
+small,details{color:var(--sub);font-size:.8125rem}
+details{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer}
+details p{text-align:left;margin-top:8px}
+button{font:inherit;font-weight:600;background:var(--shu);color:#fff;border:0;border-radius:4px;padding:10px 28px;margin-bottom:12px;cursor:pointer}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){.busy .cell{animation:none}}
+</style>
+</head>
+<body>
+<main id="m" class="busy">
+  <svg viewBox="0 0 200 160" aria-hidden="true">
+    <path d="M6 14Q100 36 194 14L190 32Q100 52 10 32Z"/>
+    <path d="M24 58H176V70H24ZM44 40H58L54 156H38ZM142 40H156L162 156H146Z"/>
+    <g id="g"></g>
+  </svg>
+  <h1 id="h">アクセスを確認しています</h1>
+  <p id="s" role="status">準備しています…</p>
+  <ol id="steps"><li class="on">仲間を待つ</li><li>計算する</li><li>結果を確かめる</li></ol>
+  <button id="retry" type="button" hidden>もう一度試す</button>
+  <small id="t">経過 0秒</small>
+  <noscript><p>確認にはJavaScriptが必要です。有効にして再読み込みしてください。</p></noscript>
+  <details>
+    <summary>なぜこの画面が出るの?</summary>
+    <p>自動プログラムの大量アクセスを防ぐため、お使いの端末で短い計算をしています。ほかの訪問者と組になり、計算結果を確かめ合うことがあります。終わると自動でページが開きます。</p>
+  </details>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+for (let i = 0; i < 16; i++) {
+  const c = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+  const x = i % 4, y = i >> 2;
+  for (const [k, v] of Object.entries({ x: 72 + x * 15, y: 86 + y * 15, width: 11, height: 11, class: 'cell' })) c.setAttribute(k, v);
+  c.style.setProperty('--d', (x + y) * 0.15 + 's');
+  $('g').append(c);
+}
+const start = Date.now();
+const timer = setInterval(() => $('t').textContent = `経過 ${Math.floor((Date.now() - start) / 1000)}秒`, 1000);
+let id;
+
+function step(n) {
+  [...$('steps').children].forEach((li, i) => {
+    li.className = i < n ? 'past' : i === n ? 'on' : '';
+    li.toggleAttribute('aria-current', i === n);
+  });
+}
+
+function fail(text) {
+  clearInterval(timer);
+  $('m').className = '';
+  $('h').textContent = '確認できませんでした';
+  $('s').textContent = text;
+  $('retry').hidden = false;
+  $('t').hidden = $('steps').hidden = true;
+}
+
+const w = new Worker('/_komainu/client.js');
+w.onmessage = ({ data }) => {
+  if (data.id) id = data.id;
+  if (data.failed) return fail(data.text);
+  if (data.text) $('s').textContent = data.text;
+  if (data.step !== undefined) step(data.step);
+  if (data.done) {
+    clearInterval(timer);
+    $('m').className = 'done';
+    $('h').textContent = '確認できました';
+    setTimeout(() => location.reload(), 600);
+  }
+};
+w.onerror = () => fail('計算を開始できませんでした。通信状態を確かめて、もう一度お試しください。');
+$('retry').onclick = () => location.reload();
+addEventListener('pagehide', () => id && navigator.sendBeacon('/_komainu/leave?id=' + id));
+</script>
+</body>
+</html>
